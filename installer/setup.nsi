@@ -49,8 +49,8 @@ Var ThemeText
 !macro DETECT_THEME PREFIX
 Function ${PREFIX}DetectTheme
   StrCpy $LightMode 1
-  StrCpy $ThemeBg "F3F0E6"
-  StrCpy $ThemeText "0A1A33"
+  StrCpy $ThemeBg "0xF3F0E6"
+  StrCpy $ThemeText "0x0A1A33"
 FunctionEnd
 Function ${PREFIX}ThemeParent
   SetCtlColors $HWNDPARENT $ThemeText $ThemeBg
@@ -65,6 +65,14 @@ Function ${PREFIX}ThemeParent
     SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 1035
+  ${If} $0 != 0
+    SetCtlColors $0 $ThemeText $ThemeBg
+  ${EndIf}
+  GetDlgItem $0 $HWNDPARENT 1037
+  ${If} $0 != 0
+    SetCtlColors $0 $ThemeText $ThemeBg
+  ${EndIf}
+  GetDlgItem $0 $HWNDPARENT 1038
   ${If} $0 != 0
     SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
@@ -127,7 +135,7 @@ Function ThemeDirectoryShow
   SetCtlColors $mui.DirectoryPage $ThemeText $ThemeBg
   SetCtlColors $mui.DirectoryPage.Text $ThemeText $ThemeBg
   SetCtlColors $mui.DirectoryPage.DirectoryBox $ThemeText $ThemeBg
-  SetCtlColors $mui.DirectoryPage.Directory $ThemeText $ThemeBg
+  SetCtlColors $mui.DirectoryPage.Directory 0x0A1A33 0xFFFFFF
   SetCtlColors $mui.DirectoryPage.BrowseButton $ThemeText $ThemeBg
   SetCtlColors $mui.DirectoryPage.SpaceRequired $ThemeText $ThemeBg
   SetCtlColors $mui.DirectoryPage.SpaceAvailable $ThemeText $ThemeBg
