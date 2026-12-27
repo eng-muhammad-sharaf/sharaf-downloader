@@ -38,15 +38,10 @@ Connect inside the app: get your own `api_id` / `api_hash` from
 Telegram login window. Then download by the «ش» mark in Telegram Web or by
 pasting a `t.me` link.
 
-## Installer
+## Third-party tools
 
-`installer/setup.nsi` (NSIS, English, Light pharaonic style) packages the app,
-the extension and the third-party tools below.
-
-## Third-party tools (not in this repo)
-
-Downloaded/bundled by the installer and the in-app tool updater, each under its
-own license: yt-dlp (Unlicense), FFmpeg/ffprobe (LGPL/GPL), Deno (MIT),
+Bundled in `program/tools/` and kept current by the in-app tool updater, each
+under its own license: yt-dlp (Unlicense), FFmpeg/ffprobe (LGPL/GPL), Deno (MIT),
 gallery-dl (GPL-2.0), aria2 (GPL-2.0), AtomicParsley (GPL-2.0),
 Streamlink (BSD-2-Clause), TDLib (Boost-1.0).
 
@@ -65,5 +60,15 @@ Three tool binaries exceed GitHub's 100 MiB per-file repository limit and are
 published as **Release assets** instead: `ffmpeg.exe`, `ffprobe.exe`, and
 streamlink's `ffmpeg/ffmpeg.exe`. Download them from the latest Release and
 place them at `program/tools/`, `program/tools/`, and
-`program/tools/streamlink/ffmpeg/` respectively. The full installer
-`SharafDownloader-Setup-2.51.0-light.exe` (216 MB) is also a Release asset.
+`program/tools/streamlink/ffmpeg/` respectively.
+
+## Setup (installer)
+
+The clean Windows 11 style installer — English, Light, pharaonic identity,
+step-tab pages (Welcome → Location → Install → Finish) — is published as a
+**Release asset**: `SharafDownloader-Setup-2.51.0-win11.exe`. It installs the
+complete program with all tools and the browser extension into
+`%LocalAppData%\Programs\Sharaf Downloader`, with Desktop/Start-menu
+shortcuts and an uninstaller, and contains no personal data, sessions, or
+cookies. Installer source: `installer/setup.nsi` (NSIS 3.x) with page
+artwork in `installer/installer-ui/`.

@@ -1,25 +1,27 @@
+; Sharaf Downloader Setup - English, Light, Windows 11 Fluent tab pages, pharaonic identity.
+; Build with NSIS 3.x: makensis setup.nsi  (program/ must contain the full tools incl. ffmpeg/ffprobe from the Release assets)
 Unicode True
 Name "Sharaf Downloader"
-OutFile "SharafDownloader-Setup-light.exe"
+OutFile "SharafDownloader-Setup-2.51.0-win11.exe"
 InstallDir "$LOCALAPPDATA\Programs\Sharaf Downloader"
 RequestExecutionLevel user
 SetCompressor lzma
 BrandingText "Sharaf Downloader"
-Icon "stage2/assets/sharaf-downloader.ico"
-UninstallIcon "stage2/assets/sharaf-downloader.ico"
+Icon "../program/assets/sharaf-downloader.ico"
+UninstallIcon "../program/assets/sharaf-downloader.ico"
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 Var LightMode
 Var ThemeBg
 Var ThemeText
-!define MUI_ICON "stage2/assets/sharaf-downloader.ico"
-!define MUI_UNICON "stage2/assets/sharaf-downloader.ico"
-!define MUI_WELCOMEFINISHPAGE_BITMAP "installer-ui\welcome-light.bmp"
-!define MUI_UNWELCOMEFINISHPAGE_BITMAP "installer-ui\welcome-light.bmp"
+!define MUI_ICON "../program/assets/sharaf-downloader.ico"
+!define MUI_UNICON "../program/assets/sharaf-downloader.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "installer-ui\welcome-win11.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "installer-ui\welcome-win11.bmp"
 !define MUI_HEADERIMAGE
-!define MUI_HEADERIMAGE_BITMAP "installer-ui\header-light.bmp"
+!define MUI_HEADERIMAGE_BITMAP "installer-ui\header-win11.bmp"
 !define MUI_HEADERIMAGE_RIGHT
-!define MUI_BGCOLOR F7F0DC
+!define MUI_BGCOLOR F3F0E6
 !define MUI_TEXTCOLOR 0A1A33
 !define MUI_WELCOMEPAGE_TITLE "Sharaf Downloader"
 !define MUI_WELCOMEPAGE_TEXT "Welcome to the Sharaf Downloader installer.$\r$\n$\r$\nThis wizard will install the program on your computer together with all download tools and the browser extension.$\r$\n$\r$\nClick Next to continue."
@@ -47,7 +49,7 @@ Var ThemeText
 !macro DETECT_THEME PREFIX
 Function ${PREFIX}DetectTheme
   StrCpy $LightMode 1
-  StrCpy $ThemeBg "F7F0DC"
+  StrCpy $ThemeBg "F3F0E6"
   StrCpy $ThemeText "0A1A33"
 FunctionEnd
 Function ${PREFIX}ThemeParent
@@ -73,7 +75,7 @@ Function ${PREFIX}ThemeParent
   ${If} $LightMode == 1
     GetDlgItem $1 $HWNDPARENT 1046
     ${If} $1 != 0
-      System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\header-light.bmp", i 0, i 150, i 57, i 0x0010) i .r0'
+      System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\header-win11.bmp", i 0, i 150, i 57, i 0x0010) i .r0'
       SendMessage $1 0x0172 0 $0
     ${EndIf}
   ${EndIf}
@@ -84,7 +86,7 @@ Function ${PREFIX}ThemeWelcomeShow
   SetCtlColors $mui.WelcomePage.Title $ThemeText $ThemeBg
   SetCtlColors $mui.WelcomePage.Text $ThemeText $ThemeBg
   ${If} $LightMode == 1
-    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\welcome-light.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
+    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\finish-win11.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
     SendMessage $mui.WelcomePage.Image 0x0172 0 $0
   ${EndIf}
 FunctionEnd
@@ -97,12 +99,17 @@ Function ${PREFIX}ThemeFinishShow
     SetCtlColors $mui.FinishPage.Run $ThemeText $ThemeBg
   ${EndIf}
   ${If} $LightMode == 1
-    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\welcome-light.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
+    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\welcome-win11.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
     SendMessage $mui.FinishPage.Image 0x0172 0 $0
   ${EndIf}
 FunctionEnd
 Function ${PREFIX}ThemeInstFilesShow
   Call ${PREFIX}ThemeParent
+  GetDlgItem $1 $HWNDPARENT 1046
+  ${If} $1 != 0
+    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\header-win11-install.bmp", i 0, i 150, i 57, i 0x0010) i .r0'
+    SendMessage $1 0x0172 0 $0
+  ${EndIf}
   SetCtlColors $mui.InstFilesPage $ThemeText $ThemeBg
   SetCtlColors $mui.InstFilesPage.Text $ThemeText $ThemeBg
   SetCtlColors $mui.InstFilesPage.Log $ThemeText $ThemeBg
@@ -112,6 +119,11 @@ FunctionEnd
 !insertmacro DETECT_THEME ""
 Function ThemeDirectoryShow
   Call ThemeParent
+  GetDlgItem $1 $HWNDPARENT 1046
+  ${If} $1 != 0
+    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\header-win11-location.bmp", i 0, i 150, i 57, i 0x0010) i .r0'
+    SendMessage $1 0x0172 0 $0
+  ${EndIf}
   SetCtlColors $mui.DirectoryPage $ThemeText $ThemeBg
   SetCtlColors $mui.DirectoryPage.Text $ThemeText $ThemeBg
   SetCtlColors $mui.DirectoryPage.DirectoryBox $ThemeText $ThemeBg
@@ -123,20 +135,26 @@ FunctionEnd
 !insertmacro DETECT_THEME "un."
 Function .onInit
   InitPluginsDir
-  File /oname=$PLUGINSDIR\welcome-light.bmp "installer-ui\welcome-light.bmp"
-  File /oname=$PLUGINSDIR\header-light.bmp "installer-ui\header-light.bmp"
+  File /oname=$PLUGINSDIR\welcome-win11.bmp "installer-ui\welcome-win11.bmp"
+  File /oname=$PLUGINSDIR\header-win11.bmp "installer-ui\header-win11.bmp"
+  File /oname=$PLUGINSDIR\finish-win11.bmp "installer-ui\finish-win11.bmp"
+  File /oname=$PLUGINSDIR\header-win11-location.bmp "installer-ui\header-win11-location.bmp"
+  File /oname=$PLUGINSDIR\header-win11-install.bmp "installer-ui\header-win11-install.bmp"
   Call DetectTheme
 FunctionEnd
 Function un.onInit
   InitPluginsDir
-  File /oname=$PLUGINSDIR\welcome-light.bmp "installer-ui\welcome-light.bmp"
-  File /oname=$PLUGINSDIR\header-light.bmp "installer-ui\header-light.bmp"
+  File /oname=$PLUGINSDIR\welcome-win11.bmp "installer-ui\welcome-win11.bmp"
+  File /oname=$PLUGINSDIR\header-win11.bmp "installer-ui\header-win11.bmp"
+  File /oname=$PLUGINSDIR\finish-win11.bmp "installer-ui\finish-win11.bmp"
+  File /oname=$PLUGINSDIR\header-win11-location.bmp "installer-ui\header-win11-location.bmp"
+  File /oname=$PLUGINSDIR\header-win11-install.bmp "installer-ui\header-win11-install.bmp"
   Call un.DetectTheme
 FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
-  File /r "stage2\*.*"
+  File /r "..\program\*.*"
   CreateShortcut "$DESKTOP\Sharaf Downloader.lnk" "$INSTDIR\SharafDownloader.exe" "" "$INSTDIR\assets\sharaf-downloader.ico"
   CreateDirectory "$SMPROGRAMS\Sharaf Downloader"
   CreateShortcut "$SMPROGRAMS\Sharaf Downloader\Sharaf Downloader.lnk" "$INSTDIR\SharafDownloader.exe" "" "$INSTDIR\assets\sharaf-downloader.ico"
