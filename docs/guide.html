@@ -1,0 +1,69 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<style>
+@page{size:A4;margin:18mm}
+body{font-family:"Noto Sans Arabic",sans-serif;color:#16233c;line-height:1.9;font-size:13pt}
+h1{text-align:center;color:#0b1e3a;font-size:26pt;margin:4mm 0 1mm}
+.sub{text-align:center;color:#555}
+h2{color:#0b1e3a;border-bottom:2px solid #c9a227;padding-bottom:2mm;margin-top:8mm}
+.warn{color:#8a1f1f;font-weight:bold}
+code{direction:ltr;unicode-bidi:embed;background:#f6f1e3;padding:0 4px;border-radius:4px;font-size:11pt}
+img.logo{display:block;margin:auto;width:26mm}
+.foot{text-align:center;color:#555;border-top:1px solid #c9a227;margin-top:10mm;padding-top:3mm}
+</style></head><body>
+<img class="logo" src="assets/icon-256.png">
+<h1>دليل تثبيت Sharaf Downloader</h1>
+<p class="sub">تثبيت البرنامج + إضافة المتصفح على Chrome + ربط Telegram والتنزيل منه</p>
+
+<h2>أولًا: تثبيت البرنامج على ويندوز</h2>
+<ol>
+<li>شغّل ملف <code>SharafDownloader-Setup.exe</code> ودوس Next ثم Install، وسيبه يخلص.</li>
+<li>البرنامج هيتثبت في مجلد المستخدم وهيفتح لوحده، وهيظهر اختصار على سطح المكتب وقائمة Start.</li>
+<li>لو ظهر تحذير Windows SmartScreen لأن البرنامج غير موقّع رقميًا، دوس More info ثم Run anyway لو أنت واثق في مصدر الملف.</li>
+<li>خلي البرنامج مفتوح دايمًا أثناء التنزيل من المتصفح أو Telegram. إغلاق النافذة بيخفيه جنب الساعة، والخروج الكامل من أيقونة الساعة بزر يمين ثم Quit.</li>
+</ol>
+
+<h2>ثانيًا: إضافة الإضافة على Chrome (ونفس الطريقة Brave وEdge)</h2>
+<ol>
+<li>فك ضغط ملف <code>sharaf-downloader-extension-chrome-2.51.0.zip</code> في مكان ثابت ما يتحذفش، عشان المتصفح بيقرأ الإضافة من المجلد ده.</li>
+<li>افتح Chrome واكتب في شريط العنوان <code>chrome://extensions</code> ودوس Enter. في Brave اكتب <code>brave://extensions</code> وفي Edge اكتب <code>edge://extensions</code>.</li>
+<li>فعّل Developer mode من فوق على اليمين.</li>
+<li>دوس Load unpacked واختار مجلد <code>browser-extension</code> اللي طلع من فك الضغط، مش ملف الـzip نفسه.</li>
+<li>هتظهر إضافة Sharaf Downloader برقم إصدار 2.51.0. ثبّتها من أيقونة البازل عشان تبقى قدامك.</li>
+<li>افتح برنامج Sharaf Downloader، وادخل الإعدادات ثم المتصفح (Settings ثم Browser)، وانسخ مفتاح الربط Link key.</li>
+<li>افتح أيقونة الإضافة في المتصفح، الصق مفتاح الربط، ودوس حفظ واختبار الربط (Save and test link) لحد ما تظهر رسالة إنها متصلة بالبرنامج.</li>
+<li>جرّب: افتح أي فيديو في المتصفح وحط الماوس فوقه، هتظهر علامة «ش» الذهبية فوق على الشمال. دوس عليها واختار Audio MP3 للصوت فقط، أو Video واختار الجودة للفيديو صورة وصوت، أو Image لتنزيل صورة الفيديو. على الصور العلامة الواحدة بتنزّل الصورة نفسها.</li>
+</ol>
+<p class="warn">تنبيه: بعد أي تحديث للإضافة اعمل Reload من صفحة الإضافات وحدّث صفحة الموقع، وإلا العلامة القديمة ممكن تفضل شغالة.</p>
+
+<h2>ثالثًا: ربط Telegram بالبرنامج (مرة واحدة لكل مستخدم)</h2>
+<ol>
+<li>البرنامج بينزّل من Telegram بحسابك أنت، فكل مستخدم لازم يعمل تسجيل الدخول بنفسه جوه البرنامج. ما تشاركش بياناتك مع أي حد.</li>
+<li>افتح موقع <code>my.telegram.org</code> وسجّل دخول برقم موبايلك وكود التأكيد اللي هيوصلك على Telegram.</li>
+<li>ادخل API development tools واعمل تطبيق جديد بأي اسم، وهيطلع لك <code>api_id</code> و <code>api_hash</code> خاصين بيك.</li>
+<li>افتح Sharaf Downloader وادخل الإعدادات ثم المتصفح (Settings ثم Browser) ودوس <code>Telegram login (TDLib)</code>.</li>
+<li>اكتب <code>api_id</code> و <code>api_hash</code> ورقم موبايلك جوه نافذة البرنامج بس، وبعدين كود الدخول اللي هيوصلك، وكلمة سر التحقق بخطوتين لو مفعّلها.</li>
+<li>لما تظهر رسالة نجاح تسجيل الدخول يبقى الربط خلص، والجلسة بتفضل محفوظة على جهازك ومش هتحتاج تعيدها كل مرة.</li>
+</ol>
+<p class="warn">مهم جدًا: api_hash وكود الدخول زي كلمة السر بالظبط. اكتبهم جوه البرنامج فقط، وما تبعتهمش لأي شخص أو في أي شات.</p>
+
+<h2>رابعًا: التنزيل من Telegram</h2>
+<ol>
+<li>الطريقة الأولى بالعلامة: افتح Telegram Web في المتصفح وسجّل دخولك، وافتح المحادثة أو القناة اللي فيها الفيديو أو الصورة أو الملف أو الـStory.</li>
+<li>حط الماوس فوق الفيديو أو الصورة أو الملف أو الـStory، هتظهر علامة «ش» الذهبية واحدة فوق على الشمال.</li>
+<li>على الفيديو والـStory دوس العلامة واختار: Audio MP3 لتنزيل الصوت فقط، أو Video لتنزيل الفيديو صورة وصوت MP4، أو Image لتنزيل صورة الفيديو.</li>
+<li>على الصورة دوس العلامة مرة واحدة وهتنزل الصورة الأصلية. وعلى الملف أو الـPDF دوس العلامة وهينزل الملف الأصلي بنفس اسمه.</li>
+<li>الطريقة الثانية بالرابط: انسخ رابط رسالة Telegram اللي شكله <code>t.me/channel/123</code>، والصقه في خانة الرابط في البرنامج، واختار Video أو Audio ودوس تنزيل. روابط القنوات الخاصة <code>t.me/c/...</code> شغالة برضه بعد تسجيل الدخول.</li>
+<li>التنزيل بيظهر في قائمة البرنامج باسمه وتقدمه، والملف النهائي بيتحفظ في مجلد Downloads. لو نزّلت نفس الحاجة تاني هتنزل نسخة جديدة برقم (2) ثم (3) ومش هتستبدل القديمة.</li>
+<li>لو الفيديو أصلًا من غير صوت واخترت Audio، البرنامج هيعمل ملف MP3 صامت بنفس المدة وهيكتب لك إن المصدر مالوش صوت.</li>
+</ol>
+
+<h2>خامسًا: لو حاجة ما اشتغلتش</h2>
+<ol>
+<li>اتأكد إن البرنامج مفتوح وإن الإضافة مكتوب فيها إنها متصلة، وإنك لصقت مفتاح الربط صح.</li>
+<li>اعمل Reload للإضافة من صفحة الإضافات وحدّث صفحة Telegram أو الموقع، خصوصًا لو الصفحة مفتوحة من زمان.</li>
+<li>في Edge لازم تعمل Reload للإضافة هناك لوحدها، لأن كل متصفح له نسخته. نسخة Firefox موجودة في مجلد <code>browser-extension-firefox</code> وبتتثبت من <code>about:debugging</code> ثم Load Temporary Add-on، وهي بنفس كود 2.51.0 لكنها غير مختبرة حيًا زي Chrome.</li>
+<li>لو تنزيل Telegram فشل، اتأكد إن تسجيل دخول Telegram جوه البرنامج ناجح، وجرّب رابط الرسالة نفسه ملصوق في البرنامج.</li>
+<li>لو الموقع طلب تسجيل دخول، سجّل دخولك في المتصفح الأول وبعدين جرّب العلامة تاني. البرنامج بينزّل بس اللي حسابك يقدر يشوفه، ومش بيكسر حماية أو محتوى مدفوع.</li>
+</ol>
+<p class="foot">Sharaf Downloader — الإضافة 2.51.0</p>
+</body></html>

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Sharaf Downloader</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" alt="" width="32" height="32">
+    <div>
+      <h1>Sharaf Downloader</h1>
+      <p id="status" class="status">…</p>
+    </div>
+    <button id="langBtn" type="button" title="Language / اللغة">EN</button>
+  </header>
+
+  <section>
+    <label id="urlLabel" for="urlInput"></label>
+    <div class="row">
+      <input id="urlInput" type="url" dir="ltr" placeholder="https://…">
+      <button id="addBtn" type="button" class="primary"></button>
+    </div>
+    <p id="addResult" class="hint"></p>
+  </section>
+
+  <section>
+    <label class="check">
+      <input id="captureCheck" type="checkbox">
+      <span id="captureLabel"></span>
+    </label>
+  </section>
+
+  <section class="settings">
+    <h2 id="settingsTitle"></h2>
+    <label id="tokenLabel" for="tokenInput"></label>
+    <input id="tokenInput" type="text" dir="ltr" autocomplete="off" spellcheck="false">
+    <label id="portLabel" for="portInput"></label>
+    <input id="portInput" type="number" dir="ltr" min="1" max="65535">
+    <button id="saveBtn" type="button" class="primary"></button>
+    <p id="saveResult" class="hint"></p>
+    <p id="helpText" class="hint"></p>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

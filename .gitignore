@@ -1,0 +1,19 @@
+# Personal state / secrets — never commit
+state.json
+settings*.json
+cookies*.txt
+*.session
+telegram-session/
+*.key
+# Temp / evidence / build scratch
+temp/
+fluent-evidence/
+setup-build/
+*.log
+*.pdb
+bin/
+obj/
+# >100MiB binaries live in GitHub Release assets, not the repo
+program/tools/ffmpeg.exe
+program/tools/ffprobe.exe
+program/tools/streamlink/ffmpeg/ffmpeg.exe

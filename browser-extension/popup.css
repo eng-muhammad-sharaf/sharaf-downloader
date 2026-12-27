@@ -1,0 +1,40 @@
+* { box-sizing: border-box; }
+body {
+  width: 340px;
+  margin: 0;
+  padding: 14px;
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+  font-size: 13px;
+  color: #14213d;
+  background: #f6f8fa;
+}
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+header h1 { font-size: 15px; margin: 0; }
+header div { flex: 1; }
+#langBtn {
+  border: 1px solid #cbd5e1; background: #fff; border-radius: 8px;
+  padding: 5px 10px; cursor: pointer; font-weight: 600;
+}
+.status { margin: 2px 0 0; font-size: 12px; color: #64748b; }
+.status.ok { color: #0f766e; font-weight: 600; }
+.status.bad { color: #b91c1c; font-weight: 600; }
+section {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+  padding: 12px; margin-bottom: 10px;
+}
+section h2 { font-size: 13px; margin: 0 0 10px; }
+label { display: block; font-weight: 600; margin-bottom: 6px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; margin: 0; cursor: pointer; }
+input[type="url"], input[type="text"], input[type="number"] {
+  width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1;
+  border-radius: 8px; font-size: 13px; margin-bottom: 10px; background: #fff;
+}
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; margin-bottom: 0; }
+button.primary {
+  background: #0891b2; color: #fff; border: 0; border-radius: 8px;
+  padding: 8px 14px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+button.primary:hover { background: #0e7490; }
+#saveBtn { width: 100%; }
+.hint { color: #64748b; font-size: 12px; line-height: 1.6; margin: 8px 0 0; }
