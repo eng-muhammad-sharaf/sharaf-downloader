@@ -2,11 +2,12 @@
 ; Build with NSIS 3.x: makensis setup.nsi  (program/ must contain the full tools incl. ffmpeg/ffprobe from the Release assets)
 Unicode True
 Name "Sharaf Downloader"
-OutFile "SharafDownloader-Setup-2.51.0-win11.exe"
+OutFile "SharafDownloader-Setup-2.51.1-win11-light.exe"
 InstallDir "$LOCALAPPDATA\Programs\Sharaf Downloader"
 RequestExecutionLevel user
 SetCompressor lzma
 BrandingText "Sharaf Downloader"
+SetFont "Segoe UI" 10
 Icon "../program/assets/sharaf-downloader.ico"
 UninstallIcon "../program/assets/sharaf-downloader.ico"
 !include "MUI2.nsh"
@@ -53,32 +54,25 @@ Function ${PREFIX}DetectTheme
   StrCpy $ThemeText "0x0A1A33"
 FunctionEnd
 Function ${PREFIX}ThemeParent
-  SetCtlColors $HWNDPARENT $ThemeText $ThemeBg
   ${ForEach} $1 1 3 + 1
     GetDlgItem $0 $HWNDPARENT $1
     ${If} $0 != 0
-      SetCtlColors $0 $ThemeText $ThemeBg
     ${EndIf}
   ${Next}
   GetDlgItem $0 $HWNDPARENT 1034
   ${If} $0 != 0
-    SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 1035
   ${If} $0 != 0
-    SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 1037
   ${If} $0 != 0
-    SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 1038
   ${If} $0 != 0
-    SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 1028
   ${If} $0 != 0
-    SetCtlColors $0 $ThemeText $ThemeBg
   ${EndIf}
   ${If} $LightMode == 1
     GetDlgItem $1 $HWNDPARENT 1046
@@ -90,24 +84,17 @@ Function ${PREFIX}ThemeParent
 FunctionEnd
 Function ${PREFIX}ThemeWelcomeShow
   Call ${PREFIX}ThemeParent
-  SetCtlColors $mui.WelcomePage $ThemeText $ThemeBg
-  SetCtlColors $mui.WelcomePage.Title $ThemeText $ThemeBg
-  SetCtlColors $mui.WelcomePage.Text $ThemeText $ThemeBg
   ${If} $LightMode == 1
-    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\finish-win11.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
+    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\welcome-win11.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
     SendMessage $mui.WelcomePage.Image 0x0172 0 $0
   ${EndIf}
 FunctionEnd
 Function ${PREFIX}ThemeFinishShow
   Call ${PREFIX}ThemeParent
-  SetCtlColors $mui.FinishPage $ThemeText $ThemeBg
-  SetCtlColors $mui.FinishPage.Title $ThemeText $ThemeBg
-  SetCtlColors $mui.FinishPage.Text $ThemeText $ThemeBg
   ${If} $mui.FinishPage.Run != 0
-    SetCtlColors $mui.FinishPage.Run $ThemeText $ThemeBg
   ${EndIf}
   ${If} $LightMode == 1
-    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\welcome-win11.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
+    System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\finish-win11.bmp", i 0, i 164, i 314, i 0x0010) i .r0'
     SendMessage $mui.FinishPage.Image 0x0172 0 $0
   ${EndIf}
 FunctionEnd
@@ -118,10 +105,6 @@ Function ${PREFIX}ThemeInstFilesShow
     System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\header-win11-install.bmp", i 0, i 150, i 57, i 0x0010) i .r0'
     SendMessage $1 0x0172 0 $0
   ${EndIf}
-  SetCtlColors $mui.InstFilesPage $ThemeText $ThemeBg
-  SetCtlColors $mui.InstFilesPage.Text $ThemeText $ThemeBg
-  SetCtlColors $mui.InstFilesPage.Log $ThemeText $ThemeBg
-  SetCtlColors $mui.InstFilesPage.ShowLogButton $ThemeText $ThemeBg
 FunctionEnd
 !macroend
 !insertmacro DETECT_THEME ""
@@ -132,13 +115,6 @@ Function ThemeDirectoryShow
     System::Call 'user32::LoadImageW(i 0, w "$PLUGINSDIR\header-win11-location.bmp", i 0, i 150, i 57, i 0x0010) i .r0'
     SendMessage $1 0x0172 0 $0
   ${EndIf}
-  SetCtlColors $mui.DirectoryPage $ThemeText $ThemeBg
-  SetCtlColors $mui.DirectoryPage.Text $ThemeText $ThemeBg
-  SetCtlColors $mui.DirectoryPage.DirectoryBox $ThemeText $ThemeBg
-  SetCtlColors $mui.DirectoryPage.Directory 0x0A1A33 0xFFFFFF
-  SetCtlColors $mui.DirectoryPage.BrowseButton $ThemeText $ThemeBg
-  SetCtlColors $mui.DirectoryPage.SpaceRequired $ThemeText $ThemeBg
-  SetCtlColors $mui.DirectoryPage.SpaceAvailable $ThemeText $ThemeBg
 FunctionEnd
 !insertmacro DETECT_THEME "un."
 Function .onInit

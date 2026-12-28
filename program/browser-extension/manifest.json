@@ -9,7 +9,7 @@
     "default_title": "Sharaf Downloader"
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background-v55.mjs"
   },
   "default_locale": "en",
   "description": "__MSG_extDescription__",
@@ -35,14 +35,14 @@
     "alarms",
     "tabs"
   ],
-  "version": "2.51.0",
+  "version": "2.51.1",
   "content_scripts": [
     {
       "matches": [
         "<all_urls>"
       ],
       "js": [
-        "content.js"
+        "content-v55.mjs"
       ],
       "run_at": "document_idle",
       "all_frames": true,
@@ -55,7 +55,7 @@
         "https://www.facebook.com/*"
       ],
       "js": [
-        "telegram-main.js"
+        "telegram-main-v10.mjs"
       ],
       "run_at": "document_start",
       "world": "MAIN"

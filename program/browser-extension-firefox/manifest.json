@@ -35,7 +35,7 @@
     "storage",
     "cookies"
   ],
-  "version": "2.51.0",
+  "version": "2.51.1",
   "content_scripts": [
     {
       "matches": [
@@ -47,20 +47,14 @@
       "run_at": "document_idle",
       "all_frames": true,
       "match_about_blank": true
-    },
-    {
-      "matches": [
-        "https://web.telegram.org/*",
-        "https://web.whatsapp.com/*",
-        "https://www.facebook.com/*"
-      ],
-      "js": [
-        "telegram-main.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN"
     }
   ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sharaf-downloader@sharaf.local",
+      "strict_min_version": "109.0"
+    }
+  },
   "web_accessible_resources": [
     {
       "resources": [
@@ -71,11 +65,5 @@
         "<all_urls>"
       ]
     }
-  ],
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "sharaf-downloader@sharaf.local",
-      "strict_min_version": "109.0"
-    }
-  }
+  ]
 }

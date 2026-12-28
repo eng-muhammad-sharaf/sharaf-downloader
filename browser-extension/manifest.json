@@ -9,7 +9,7 @@
     "default_title": "Sharaf Downloader"
   },
   "background": {
-    "service_worker": "background-v54.mjs"
+    "service_worker": "background-v55.mjs"
   },
   "default_locale": "en",
   "description": "__MSG_extDescription__",
@@ -35,7 +35,7 @@
     "alarms",
     "tabs"
   ],
-  "version": "2.51.0",
+  "version": "2.51.1",
   "content_scripts": [
     {
       "matches": [

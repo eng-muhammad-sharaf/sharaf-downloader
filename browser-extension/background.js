@@ -182,7 +182,11 @@ const capturing = new Set();
 const fallbackUrls = new Map();
 function captureDownload(item) {
   if (!captureEnabled) return false;
-  const url = item.finalUrl || item.url;
+  // GitHub release/archive: send the original link, not the redirected
+  // signed asset URL (no extension in its path, expires) — the app
+  // routes the original to its direct segmented engine (2026-12-28).
+  const url = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(releases\/download|archive)\//i.test(item.url || "")
+    ? item.url : (item.finalUrl || item.url);
   // Telegram's own /download/ stream must save through the browser;
   // the import watcher below hands the finished file to the app.
   if (/^https:\/\/web\.telegram\.org\/[ak]\/(download|progressive)\//i.test(url || ""))
@@ -352,7 +356,7 @@ async function reinjectTab(tabId, tabUrl) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tabId, allFrames: true },
-      files: ["content-v56.mjs"]
+      files: ["content-v55.mjs"]
     });
   } catch (e) { /* restricted page (brave://, web store, PDF...) */ }
   try {

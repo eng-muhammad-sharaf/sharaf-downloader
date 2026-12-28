@@ -342,6 +342,27 @@ namespace SharafDownloader
             // the exact stream from the signed-in page instead.
             if (host == "web.whatsapp.com" || host.EndsWith(".whatsapp.com")
                 || host.EndsWith("whatsapp.net")) return false;
+            // GitHub release/archive links are direct files. The browser
+            // capture hands over the redirected signed URL
+            // (release-assets.githubusercontent.com/<uuid>?...filename=x.exe)
+            // whose path has NO extension, so it fell into yt-dlp generic
+            // and failed live (2026-12-28). Segmented engine handles them.
+            if (host == "github.com" && (uri.AbsolutePath.IndexOf("/releases/download/", StringComparison.OrdinalIgnoreCase) >= 0
+                || uri.AbsolutePath.IndexOf("/archive/", StringComparison.OrdinalIgnoreCase) >= 0)) return false;
+            if (host.EndsWith("githubusercontent.com")) return false;
+            // Signed direct-file URLs naming the file in the query
+            // (rscd / response-content-disposition filename=...): a real
+            // file extension there means a plain file, not a media page.
+            string query = Uri.UnescapeDataString(uri.Query ?? "");
+            int fnAt = query.IndexOf("filename=", StringComparison.OrdinalIgnoreCase);
+            if (fnAt >= 0)
+            {
+                string fn = query.Substring(fnAt + 9).Split('&', ';', '"', '\'')[0].Trim();
+                string fnExt = System.IO.Path.GetExtension(fn);
+                if (!string.IsNullOrEmpty(fnExt)
+                    && !fnExt.Equals(".html", StringComparison.OrdinalIgnoreCase)
+                    && !fnExt.Equals(".htm", StringComparison.OrdinalIgnoreCase)) return false;
+            }
             string[] mediaHosts = new string[]
             {
                 "youtube.com", "youtu.be", "youtube-nocookie.com",
