@@ -29,13 +29,15 @@
   "options_page": "popup.html",
   "permissions": [
     "activeTab",
+    "alarms",
     "contextMenus",
+    "cookies",
     "downloads",
     "scripting",
     "storage",
-    "cookies"
+    "tabs"
   ],
-  "version": "2.51.1",
+  "version": "2.51.4",
   "content_scripts": [
     {
       "matches": [
@@ -47,12 +49,30 @@
       "run_at": "document_idle",
       "all_frames": true,
       "match_about_blank": true
+    },
+    {
+      "matches": [
+        "https://web.telegram.org/*",
+        "https://web.whatsapp.com/*",
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "telegram-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "browser_specific_settings": {
     "gecko": {
       "id": "sharaf-downloader@sharaf.local",
-      "strict_min_version": "109.0"
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "authenticationInfo"
+        ]
+      }
     }
   },
   "web_accessible_resources": [

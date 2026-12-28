@@ -214,11 +214,17 @@ function captureDownload(item) {
   return true;
 }
 // Earliest interception point: fires before the save dialog.
-chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  if (!captureDownload(item)) suggest();
-  // When captured, the download is already cancelled; never suggest,
-  // so Brave has nothing to prompt for.
-});
+// Firefox has NO downloads.onDeterminingFilename (Mozilla bug 1245652);
+// touching it throws and kills every listener registered below, which
+// broke all Firefox downloads. Guard it: Firefox captures via
+// onCreated below instead.
+if (chrome.downloads.onDeterminingFilename) {
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    if (!captureDownload(item)) suggest();
+    // When captured, the download is already cancelled; never suggest,
+    // so Brave has nothing to prompt for.
+  });
+}
 // Backup for downloads that skip filename determination.
 chrome.downloads.onCreated.addListener((item) => { captureDownload(item); });
 
@@ -356,7 +362,7 @@ async function reinjectTab(tabId, tabUrl) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tabId, allFrames: true },
-      files: ["content-v55.mjs"]
+      files: ["content.js"]
     });
   } catch (e) { /* restricted page (brave://, web store, PDF...) */ }
   try {
@@ -366,7 +372,7 @@ async function reinjectTab(tabId, tabUrl) {
       await chrome.scripting.executeScript({
         target: { tabId: tabId },
         world: "MAIN",
-        files: ["telegram-main-v10.mjs"]
+        files: ["telegram-main.js"]
       });
     }
   } catch (e) {}
@@ -402,7 +408,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.scripting.executeScript({
       target: { tabId: sender.tab.id },
       world: "MAIN",
-      files: ["telegram-main-v10.mjs"]
+      files: ["telegram-main.js"]
     }).then(() => sendResponse({ ok: true }))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;

@@ -110,6 +110,13 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
   let port = parseInt(document.getElementById("portInput").value, 10);
   if (!port || port < 1 || port > 65535) port = 47832;
   await chrome.storage.local.set({ token: token, port: port });
+  // Firefox MV3: host permissions are opt-in and not granted at
+  // install; without them background fetch/cookies/scripting fail.
+  // Ask on this user click (no-op where already granted, e.g. Brave).
+  try {
+    if (chrome.permissions && chrome.permissions.request)
+      await chrome.permissions.request({ origins: ["<all_urls>", "http://127.0.0.1/*"] });
+  } catch (e) {}
   document.getElementById("saveResult").textContent = STRINGS[lang].saved;
   checkStatus();
 });

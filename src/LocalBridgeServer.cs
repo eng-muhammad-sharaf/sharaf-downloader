@@ -683,10 +683,19 @@ namespace SharafDownloader
         {
             if (string.IsNullOrWhiteSpace(origin)) return false;
             string o = origin.Trim().ToLowerInvariant();
-            // ONLY allow Chromium/Edge/Brave extension origins — reject http://, https://, null, file://!
+            // ONLY allow extension origins — reject http://, https://, null, file://!
+            // Chromium/Edge/Brave: chrome-extension://<id>
+            // Firefox: moz-extension://<uuid> (without this every Firefox
+            // request died at CORS preflight with origin_forbidden and
+            // the overlay mark turned red, 2026-12-28).
             if (o.StartsWith("chrome-extension://", StringComparison.Ordinal))
             {
                 string id = o.Substring("chrome-extension://".Length).TrimEnd('/');
+                return IsValidExtensionId(id);
+            }
+            if (o.StartsWith("moz-extension://", StringComparison.Ordinal))
+            {
+                string id = o.Substring("moz-extension://".Length).TrimEnd('/');
                 return IsValidExtensionId(id);
             }
             if (o.StartsWith("extension://", StringComparison.Ordinal))

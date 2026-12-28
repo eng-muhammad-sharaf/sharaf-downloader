@@ -4,8 +4,8 @@
   // open keep an ORPHANED old content script — its button/menu still
   // show, but chrome.runtime is dead, so choosing Audio/Video sent
   // nothing. A newer injection must replace it, not return early.
-  if (window.__sharafVersion >= 76) return;
-  window.__sharafVersion = 76;
+  if (window.__sharafVersion >= 79) return;
+  window.__sharafVersion = 79;
   try {
     document.querySelectorAll("[data-sharaf-overlay]").forEach(function (h) { h.remove(); });
   } catch (e) {}
@@ -932,8 +932,8 @@
   }
   async function fetchRangeAny(src, start, end) {
     if (/(fbcdn\.net|cdninstagram\.com|whatsapp\.net)\//.test(src)) {
-      var resp = await chrome.runtime.sendMessage(
-        { type: "sharaf-fetch-range", url: src, start: start, end: end });
+      var resp = await runtimeSend(
+        { type: "sharaf-fetch-range", url: src, start: start, end: end }, 60000);
       if (!resp || !resp.ok) throw new Error((resp && resp.error) || ("http_" + (resp && resp.status)));
       var bin = atob(resp.b64 || ""), bytes = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1755,8 +1755,14 @@
     }
     if (/^blob:/.test(vsrc) && !isStoryPage()) {
       var permalink = pageUrlFor(video);
-      if (/\/(p|reel|reels|tv|videos?|watch|status)\//.test(permalink) ||
-          /[?&]v=\d+/.test(permalink)) {
+      // YouTube canonical permalink is watch?v=<alphanumeric id>:
+      // /watch/ and v=<digits> both miss it, so Shorts/watch fell
+      // through to impossible MSE-blob capture (2026-12-28 live:
+      // capture-fail blob:youtube, while digit-start ids worked).
+      if (/\/(p|reel|reels|tv|videos?|watch|status|shorts|live|embed)\//.test(permalink) ||
+          /[?&]v=\d+/.test(permalink) ||
+          /youtube\.com\/watch\?[^#]*\bv=[\w-]{6,}/.test(permalink) ||
+          /youtu\.be\/[\w-]{6,}/.test(permalink)) {
         btn.classList.add("busy");
         runtimeSend({ type: "sharaf-download",
           url: permalink + "#sharaf-media=" + mediaType + ":" + (quality || "best"),
@@ -2017,6 +2023,7 @@
     host.setAttribute("data-sharaf-v68", "1");
     host.setAttribute("data-sharaf-v69", "1");
     host.setAttribute("data-sharaf-v70", "1");
+    host.setAttribute("data-sharaf-v71", "1");
     host.style.cssText = "position:fixed;z-index:2147483647;left:0;top:0;width:0;height:0;" +
       "pointer-events:none;margin:0;padding:0;border:0;background:transparent";
     var shadow = host.attachShadow({ mode: "open" });
@@ -2210,7 +2217,7 @@
     // Orphaned older scripts keep re-appending their overlay host on
     // their own timers; remove any host that is not ours, every scan.
     try {
-      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v70])")
+      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v71])")
         .forEach(function (h) { h.remove(); });
     } catch (e) {}
     document.querySelectorAll("video").forEach(function (v) {
@@ -2298,7 +2305,7 @@
   new MutationObserver(function () {
     // Kill orphan overlays the instant they re-append themselves.
     try {
-      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v70])")
+      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v71])")
         .forEach(function (h) { h.remove(); });
     } catch (e) {}
     if (scanQueued) return; scanQueued = true;
