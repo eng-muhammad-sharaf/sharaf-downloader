@@ -1215,6 +1215,31 @@ namespace SharafDownloader
             RaiseStateChanged();
         }
 
+        // Delete all (user order 2026-12-28): remove every item from
+        // the list only. Downloaded files are never deleted; active
+        // downloads are cancelled first, temp work cleaned.
+        public void DeleteAllListOnly()
+        {
+            List<ActiveDownloadHandle> handles = new List<ActiveDownloadHandle>();
+            lock (_lock)
+            {
+                foreach (KeyValuePair<string, ActiveDownloadHandle> kv in _active)
+                {
+                    kv.Value.StopRequestedAtUtc = DateTime.UtcNow;
+                    kv.Value.StopKind = "cancel";
+                    handles.Add(kv.Value);
+                }
+                foreach (DownloadItem x in _state.Items) TempWorkspace.CleanupAll(x);
+                _state.Items.Clear();
+                SaveImmediateLocked();
+            }
+            foreach (ActiveDownloadHandle h in handles)
+            {
+                try { h.CancelCts.Cancel(); } catch { }
+            }
+            RaiseStateChanged();
+        }
+
         public void PauseAllAndWait(int timeoutMs)
         {
             Task[] tasks;

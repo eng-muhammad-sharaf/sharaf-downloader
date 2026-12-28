@@ -396,6 +396,16 @@ namespace SharafDownloader
         [DataMember] public string ProtectedBridgeToken { get; set; }
         [DataMember] public bool ExtensionAutoStartDownloads { get; set; }
         [DataMember] public string CookieBrowser { get; set; }
+        // Browser auto-detection (2026-12-28): per-browser outcome
+        // "brave=known;chrome=approved;edge=declined" plus whether the
+        // first-run baseline was taken. A fresh install constructs
+        // AppSettings with Initialized=true and no states, so every
+        // detected browser prompts once. An existing install loading an
+        // older state file gets Initialized=false (DataContract does not
+        // run the constructor), so browsers already present are marked
+        // "known" silently and only a later new browser prompts.
+        [DataMember] public string BrowserExtensionStates { get; set; }
+        [DataMember] public bool BrowserDetectionInitialized { get; set; }
         // Windows-start options: auto-open takes precedence over the
         // side-notification prompt. StartupOptionsSaved distinguishes
         // "never saved yet" (fall back to the HKCU Run entry, preserving
@@ -437,6 +447,8 @@ namespace SharafDownloader
             MinimizeToTray = true;
             BrowserBridgeEnabled = true;
             CookieBrowser = "edge";
+            BrowserExtensionStates = "";
+            BrowserDetectionInitialized = true;
             BrowserBridgePort = 47832;
             ExtensionAutoStartDownloads = true;
             StartupAutoOpen = false;
@@ -468,6 +480,8 @@ namespace SharafDownloader
                 ProtectedBridgeToken = ProtectedBridgeToken,
                 ExtensionAutoStartDownloads = ExtensionAutoStartDownloads,
                 CookieBrowser = CookieBrowser,
+                BrowserExtensionStates = BrowserExtensionStates,
+                BrowserDetectionInitialized = BrowserDetectionInitialized,
                 StartupAutoOpen = StartupAutoOpen,
                 StartupPromptNotification = StartupPromptNotification,
                 StartupOptionsSaved = StartupOptionsSaved,

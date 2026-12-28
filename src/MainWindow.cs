@@ -67,6 +67,11 @@ namespace SharafDownloader
         private volatile bool _dirty = true;
 
         private ListBox _listPanel;
+        private ScrollViewer _autoScrollViewer;
+        private Point _autoScrollAnchor;
+        private DispatcherTimer _autoScrollTimer;
+        private System.Windows.Documents.Adorner _autoScrollAdorner;
+        private UIElement _autoScrollAdorned;
         private OutlineTextBlock _sectionTitle;
         private TextBlock _summaryStats;
         private TextBlock _emptyStateTitle;
@@ -93,6 +98,10 @@ namespace SharafDownloader
         private bool _syncingUi;
         private DispatcherTimer _searchTimer;
         private DispatcherTimer _prefetchTimer;
+        private DispatcherTimer _browserDetectTimer;
+        private bool _browserPromptShowing;
+        private readonly HashSet<string> _browserPromptDeferred =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private class UiVariant
         {
@@ -118,6 +127,63 @@ namespace SharafDownloader
         public void AttachBridge(LocalBridgeServer bridge)
         {
             _bridge = bridge;
+        }
+
+        // One prompt per newly detected browser, only with the user's
+        // approval does anything open; the final enable click stays in
+        // the browser (see BrowserDetection). Browsers already present
+        // when this feature first runs on an existing install are marked
+        // known without prompting; declined browsers never prompt again.
+        private void CheckForNewBrowsers()
+        {
+            if (_browserPromptShowing) return;
+            List<DetectedBrowser> detected;
+            try { detected = BrowserDetection.DetectInstalled(); }
+            catch { return; }
+            if (detected.Count == 0) return;
+
+            AppSettings settings = _queue.GetSettings();
+            Dictionary<string, string> states =
+                BrowserDetection.ParseStates(settings.BrowserExtensionStates);
+
+            if (!settings.BrowserDetectionInitialized)
+            {
+                for (int i = 0; i < detected.Count; i++)
+                    if (!states.ContainsKey(detected[i].Id))
+                        states[detected[i].Id] = "known";
+                settings.BrowserExtensionStates = BrowserDetection.FormatStates(states);
+                settings.BrowserDetectionInitialized = true;
+                _queue.UpdateSettings(settings);
+                return;
+            }
+
+            for (int i = 0; i < detected.Count; i++)
+            {
+                DetectedBrowser browser = detected[i];
+                if (states.ContainsKey(browser.Id)) continue;
+                if (_browserPromptDeferred.Contains(browser.Id)) continue;
+
+                _browserPromptShowing = true;
+                BrowserPromptResult result;
+                try { result = BrowserDetection.ShowAddPrompt(this, browser); }
+                finally { _browserPromptShowing = false; }
+
+                if (result == BrowserPromptResult.Deferred)
+                {
+                    // Closed without choosing: stay quiet this session,
+                    // ask again on a later run.
+                    _browserPromptDeferred.Add(browser.Id);
+                    continue;
+                }
+
+                states[browser.Id] = result == BrowserPromptResult.Approved
+                    ? "approved" : "declined";
+                settings.BrowserExtensionStates = BrowserDetection.FormatStates(states);
+                _queue.UpdateSettings(settings);
+
+                if (result == BrowserPromptResult.Approved)
+                    BrowserDetection.OpenGuidedInstall(this, browser);
+            }
         }
 
         public void OnBrowserDownloadQueued(DownloadItem item)
@@ -186,12 +252,25 @@ namespace SharafDownloader
             _clipTimer.Tick += OnClipboardTick;
             _clipTimer.Start();
 
+            // Browser auto-detection: first check a few seconds after
+            // start (also when starting hidden in the tray), then every
+            // minute so a browser installed/opened later is caught.
+            _browserDetectTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            _browserDetectTimer.Tick += delegate
+            {
+                _browserDetectTimer.Interval = TimeSpan.FromSeconds(60);
+                CheckForNewBrowsers();
+            };
+            _browserDetectTimer.Start();
+
             AllowDrop = true;
             DragOver += OnDragOverFiles;
             Drop += OnDropFiles;
             Closing += OnWindowClosing;
             Closed += delegate { foreach (Window t in _toastWindows.ToArray()) { try { t.Close(); } catch { } } _toastWindows.Clear(); CleanupTray(); };
             KeyDown += OnKeyDown;
+            PreviewMouseDown += OnAutoScrollMouseDown;
+            PreviewMouseWheel += delegate { StopAutoScroll(); };
             Loaded += delegate
             {
                 Dispatcher.BeginInvoke(new Action(delegate { UiTheme.PrewarmOtherTheme(); PrewarmVariantsStepwise(); }), DispatcherPriority.ApplicationIdle);
@@ -731,6 +810,15 @@ namespace SharafDownloader
             _resumeAllBtn.Margin = new Thickness(0, 0, 6, 0);
             topActions.Children.Add(_resumeAllBtn);
 
+            // Delete all (user order 2026-12-28): small button beside
+            // Start all; clears the whole list only, files untouched.
+            Button deleteAllBtn = UiTheme.CreateButton(Loc.T("حذف الكل", "Delete all"), false, OnDeleteAll);
+            deleteAllBtn.Margin = new Thickness(0, 0, 6, 0);
+            deleteAllBtn.Padding = new Thickness(8, 4, 8, 4);
+            deleteAllBtn.FontSize = 11.5;
+            deleteAllBtn.ToolTip = Loc.T("يزيل كل العناصر من القائمة فقط دون حذف ملفاتك", "Removes every item from the list only, without deleting your files");
+            topActions.Children.Add(deleteAllBtn);
+
             Button queuesBtn = UiTheme.CreateButton(Loc.T("القوائم والجدولة", "Queues & scheduling"), false, delegate { OpenQueueManagerDialog(); });
             queuesBtn.Margin = new Thickness(0, 0, 6, 0);
             topActions.Children.Add(queuesBtn);
@@ -1179,7 +1267,7 @@ namespace SharafDownloader
             // untouched; session-only like the sort choice.
             ComboBox dateBox = UiTheme.CreateComboBox();
             _dateBox = dateBox;
-            dateBox.Width = 112;
+            dateBox.Width = 104;
             dateBox.Margin = new Thickness(0, 0, 8, 0);
             dateBox.ToolTip = Loc.T("فلترة حسب تاريخ التنزيل", "Filter by download date");
             dateBox.Items.Add(new ComboBoxItem { Content = Loc.T("الكل", "All"), Tag = DateFilterMode.All });
@@ -1199,7 +1287,7 @@ namespace SharafDownloader
 
             ComboBox sortBox = UiTheme.CreateComboBox();
             _sortBox = sortBox;
-            sortBox.Width = 122;
+            sortBox.Width = 112;
             sortBox.Margin = new Thickness(0, 0, 8, 0);
             sortBox.Items.Add(new ComboBoxItem { Content = Loc.T("الأحدث أولًا", "Newest first"), Tag = SortMode.Newest });
             sortBox.Items.Add(new ComboBoxItem { Content = Loc.T("الأقدم أولًا", "Oldest first"), Tag = SortMode.Oldest });
@@ -1220,7 +1308,7 @@ namespace SharafDownloader
             Border searchWrap = new Border { Background = UiTheme.InputBrush(), BorderBrush = UiTheme.InputBorderBrush(), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6) };
             Grid searchGrid = new Grid();
             _searchBox = UiTheme.CreateTextBox(false);
-            _searchBox.Width = 148;
+            _searchBox.Width = 132;
             _searchBox.BorderThickness = new Thickness(0);
             _searchBox.Background = Brushes.Transparent;
             TextBlock ph = new TextBlock { Text = Loc.T("بحث بالاسم أو الرابط أو التصنيف...", "Search by name, link or category..."), Foreground = UiTheme.TextSubtle, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0), IsHitTestVisible = false };
@@ -2132,6 +2220,135 @@ namespace SharafDownloader
             catch (Exception ex) { UiTheme.ShowMessage(this, Loc.T("تعذر فتح الملف:\n", "Couldn't open file:\n") + ex.Message, Loc.T("خطأ", "Error"), MessageBoxButton.OK, MessageBoxImage.Error); }
         }
 
+        private void OnDeleteAll(object sender, RoutedEventArgs e)
+        {
+            MessageBoxResult res = UiTheme.ShowMessage(this,
+                Loc.T("هل تريد حذف كل العناصر من القائمة؟\nالتنزيلات الجارية ستُلغى، وملفاتك على الجهاز لن تُحذف أبدًا.", "Delete every item from the list?\nActive downloads will be cancelled, and your files on this device will never be deleted."),
+                Loc.T("حذف الكل", "Delete all"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (res == MessageBoxResult.Yes) { _queue.DeleteAllListOnly(); RenderItems(); }
+        }
+
+        // Middle-button autoscroll (user order 2026-12-28): press the
+        // wheel button, anchor marker appears, moving the mouse away
+        // scrolls faster in that direction; any click/Esc/wheel stops.
+        private void OnAutoScrollMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (_autoScrollTimer != null && _autoScrollTimer.IsEnabled)
+            {
+                StopAutoScroll();
+                e.Handled = true;
+                return;
+            }
+            if (e.ChangedButton != MouseButton.Middle) return;
+            ScrollViewer sv = FindAncestorScrollViewer(e.OriginalSource as DependencyObject);
+            if (sv == null && _listPanel != null) sv = FindDescendantScrollViewer(_listPanel);
+            if (sv == null || sv.ScrollableHeight <= 0) return;
+            _autoScrollViewer = sv;
+            _autoScrollAnchor = e.GetPosition(this);
+            ShowAutoScrollMarker(_autoScrollAnchor);
+            Cursor = Cursors.ScrollAll;
+            if (_autoScrollTimer == null)
+            {
+                _autoScrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                _autoScrollTimer.Tick += AutoScrollTick;
+            }
+            _autoScrollTimer.Start();
+            e.Handled = true;
+        }
+
+        private void AutoScrollTick(object sender, EventArgs e)
+        {
+            if (_autoScrollViewer == null) { StopAutoScroll(); return; }
+            Point pos = Mouse.GetPosition(this);
+            double dy = pos.Y - _autoScrollAnchor.Y;
+            double dead = 14;
+            if (Math.Abs(dy) <= dead) return;
+            double speed = Math.Sign(dy) * Math.Min(90, Math.Pow(Math.Abs(dy) - dead, 1.35) * 0.55);
+            _autoScrollViewer.ScrollToVerticalOffset(_autoScrollViewer.VerticalOffset + speed);
+        }
+
+        private void StopAutoScroll()
+        {
+            if (_autoScrollTimer != null) _autoScrollTimer.Stop();
+            _autoScrollViewer = null;
+            Cursor = null;
+            if (_autoScrollAdorner != null && _autoScrollAdorned != null)
+            {
+                try
+                {
+                    System.Windows.Documents.AdornerLayer layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(_autoScrollAdorned);
+                    if (layer != null) layer.Remove(_autoScrollAdorner);
+                }
+                catch { }
+            }
+            _autoScrollAdorner = null;
+            _autoScrollAdorned = null;
+        }
+
+        private void ShowAutoScrollMarker(Point anchor)
+        {
+            try
+            {
+                UIElement root = Content as UIElement;
+                if (root == null) return;
+                System.Windows.Documents.AdornerLayer layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(root);
+                if (layer == null) return;
+                _autoScrollAdorned = root;
+                _autoScrollAdorner = new AutoScrollMarkerAdorner(root, anchor);
+                layer.Add(_autoScrollAdorner);
+            }
+            catch { }
+        }
+
+        private class AutoScrollMarkerAdorner : System.Windows.Documents.Adorner
+        {
+            private readonly Point _anchor;
+            public AutoScrollMarkerAdorner(UIElement adorned, Point anchor) : base(adorned)
+            {
+                _anchor = anchor;
+                IsHitTestVisible = false;
+            }
+            protected override void OnRender(DrawingContext dc)
+            {
+                double r = 13;
+                dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(235, 255, 249, 232)),
+                    new Pen(UiTheme.Primary, 1.6), _anchor, r, r);
+                dc.DrawEllipse(UiTheme.Primary, null, _anchor, 2.4, 2.4);
+                Pen p = new Pen(UiTheme.Primary, 1.8);
+                dc.DrawLine(p, new Point(_anchor.X, _anchor.Y - 10), new Point(_anchor.X, _anchor.Y - 5));
+                dc.DrawLine(p, new Point(_anchor.X, _anchor.Y + 5), new Point(_anchor.X, _anchor.Y + 10));
+                dc.DrawLine(p, new Point(_anchor.X - 10, _anchor.Y), new Point(_anchor.X - 5, _anchor.Y));
+                dc.DrawLine(p, new Point(_anchor.X + 5, _anchor.Y), new Point(_anchor.X + 10, _anchor.Y));
+            }
+        }
+
+        private static ScrollViewer FindAncestorScrollViewer(DependencyObject d)
+        {
+            while (d != null)
+            {
+                ScrollViewer sv = d as ScrollViewer;
+                if (sv != null) return sv;
+                d = VisualTreeHelper.GetParent(d);
+            }
+            return null;
+        }
+
+        private static ScrollViewer FindDescendantScrollViewer(DependencyObject d)
+        {
+            if (d == null) return null;
+            ScrollViewer sv = d as ScrollViewer;
+            if (sv != null) return sv;
+            int n = VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < n; i++)
+            {
+                ScrollViewer r = FindDescendantScrollViewer(VisualTreeHelper.GetChild(d, i));
+                if (r != null) return r;
+            }
+            return null;
+        }
+
         private void OnClearHistory(object sender, RoutedEventArgs e)
         {
             MessageBoxResult res = UiTheme.ShowMessage(this,
@@ -2144,6 +2361,7 @@ namespace SharafDownloader
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Escape && _autoScrollTimer != null && _autoScrollTimer.IsEnabled) { StopAutoScroll(); e.Handled = true; return; }
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
             {
                 if (e.Key == Key.N) { e.Handled = true; OpenAddDialog(null); }
@@ -2272,6 +2490,7 @@ namespace SharafDownloader
 
             _uiTimer.Stop();
             _clipTimer.Stop();
+            if (_browserDetectTimer != null) _browserDetectTimer.Stop();
             _queue.PauseAllAndWait(4000);
             _queue.FlushDeferredSave();
         }

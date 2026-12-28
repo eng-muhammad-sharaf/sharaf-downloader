@@ -2,7 +2,7 @@
 ; Build with NSIS 3.x: makensis setup.nsi  (program/ must contain the full tools incl. ffmpeg/ffprobe from the Release assets)
 Unicode True
 Name "Sharaf Downloader"
-OutFile "SharafDownloader-Setup-2.51.4-win11-light.exe"
+OutFile "SharafDownloader-Setup-2.51.5-win11-light.exe"
 InstallDir "$LOCALAPPDATA\Programs\Sharaf Downloader"
 RequestExecutionLevel user
 SetCompressor lzma
