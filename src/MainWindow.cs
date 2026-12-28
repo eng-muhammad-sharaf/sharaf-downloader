@@ -679,7 +679,21 @@ namespace SharafDownloader
             if (cc != null) cc.Content = null;
         }
 
-        private void ClearUiCache() { _uiCache.Clear(); }
+        private void ClearUiCache()
+        {
+            // The cached cards live inside the cached variants' list
+            // panels. Clearing only the variants left those cards with
+            // a logical parent (the discarded list), so re-adding them
+            // to the rebuilt list threw "Element already has a logical
+            // parent" and left the downloads area empty (Queues dialog
+            // close, 2026-12-28). Drop every element cache together
+            // and force a full render against the new list.
+            _uiCache.Clear();
+            _cardCache.Clear();
+            _barById.Clear();
+            _metaById.Clear();
+            _lastRenderSignature = "";
+        }
 
         private void BuildUi()
         {
@@ -1809,7 +1823,15 @@ namespace SharafDownloader
                 item.RetryCount + "|" + (int)item.ChecksumResult + "|" + (int)item.DefenderResult + "|" +
                 (item.StatusMessage ?? "");
             Border card;
-            if (_cardCache.TryGetValue(key, out card))
+            // A cached card still parented to a discarded list panel
+            // can never be re-added to the current one; rebuild it
+            // instead of throwing and emptying the downloads area.
+            if (_cardCache.TryGetValue(key, out card) && card.Parent != null)
+            {
+                _cardCache.Remove(key);
+                card = null;
+            }
+            if (card != null)
             {
                 // Refresh live progress/meta on the reused card.
                 Grid fg;
