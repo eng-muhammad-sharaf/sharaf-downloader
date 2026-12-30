@@ -4,8 +4,8 @@
   // open keep an ORPHANED old content script — its button/menu still
   // show, but chrome.runtime is dead, so choosing Audio/Video sent
   // nothing. A newer injection must replace it, not return early.
-  if (window.__sharafVersion >= 84) return;
-  window.__sharafVersion = 84;
+  if (window.__sharafVersion >= 85) return;
+  window.__sharafVersion = 85;
   try {
     document.querySelectorAll("[data-sharaf-overlay]").forEach(function (h) { h.remove(); });
   } catch (e) {}
@@ -65,6 +65,52 @@
     return s;
   }
 
+  function youtubeIdForElement(el) {
+    var U = (typeof SharafMediaUtils !== "undefined") ? SharafMediaUtils : null;
+    var idOf = function (u) {
+      if (U && U.youtubeVideoId) return U.youtubeVideoId(u || "");
+      var m = String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|embed\/|live\/)|youtu\.be\/|i\.ytimg\.com\/vi\/)([A-Za-z0-9_-]{6,})/);
+      return m ? m[1] : "";
+    };
+    try {
+      // The element itself: thumbnail src / poster carries the id.
+      var own = [el.currentSrc, el.src, el.poster,
+        el.getAttribute && el.getAttribute("poster")];
+      for (var i = 0; i < own.length; i++) {
+        var id = idOf(own[i]); if (id) return id;
+      }
+      // Ancestor link (playlist/feed thumbnail wraps in watch?v=...),
+      // then the renderer card's own links/thumbnail.
+      var node = el;
+      for (var d = 0; d < 14 && node; d++) {
+        if (node.tagName === "A" && node.href) {
+          var aid = idOf(node.href); if (aid) return aid;
+        }
+        if (node.querySelectorAll && d > 0) {
+          var links = node.querySelectorAll("a[href*='/watch'],a[href*='/shorts/']");
+          // Only trust a card with exactly one distinct video id.
+          var found = "";
+          for (var j = 0; j < links.length; j++) {
+            var lid = idOf(links[j].href);
+            if (lid && found && lid !== found) { found = ""; break; }
+            if (lid) found = lid;
+          }
+          if (found) return found;
+          var imgs = node.querySelectorAll("img[src*='i.ytimg.com/vi/']");
+          var ifound = "";
+          for (var k = 0; k < imgs.length; k++) {
+            var iid = idOf(imgs[k].currentSrc || imgs[k].src);
+            if (iid && ifound && iid !== ifound) { ifound = ""; break; }
+            if (iid) ifound = iid;
+          }
+          if (ifound) return ifound;
+        }
+        node = node.parentElement;
+      }
+    } catch (e) {}
+    return "";
+  }
+
   function pageUrlFor(video) {
     // Exact-video URL resolution: page URL for known media sites / blob players,
     // nearest permalink for multi-video feeds, direct file src otherwise.
@@ -75,6 +121,11 @@
     }
     var host = location.hostname.replace(/^www\./, "");
     if (/(^|\.)youtube\.com$/.test(host) || host === "youtu.be") {
+      // Exact clicked video first: on a playlist/feed page the page
+      // URL is the playlist, and sending it made the app download
+      // the playlist (or a corrupt merged file) instead of the video.
+      var elId = youtubeIdForElement(video);
+      if (elId) return "https://www.youtube.com/watch?v=" + elId;
       var m = location.href.match(/[?&]v=([\w-]{6,})/) ||
               location.pathname.match(/\/(?:shorts|live|embed)\/([\w-]{6,})/);
       if (m) return "https://www.youtube.com/watch?v=" + m[1];
@@ -2564,7 +2615,12 @@
       if (!entries.has(v)) makeEntry(v, "video");
     });
     document.querySelectorAll("img").forEach(function (im) {
-      if (!entries.has(im) && eligibleImage(im)) makeEntry(im, "image");
+      if (entries.has(im) || !eligibleImage(im)) return;
+      // A YouTube video thumbnail is that video, not a loose image:
+      // its mark offers Audio/Video/Image for the exact video.
+      var ytThumb = /(^|\.)youtube\.com$/.test(location.hostname) &&
+        youtubeIdForElement(im);
+      makeEntry(im, ytThumb ? "video" : "image");
     });
     document.querySelectorAll("audio").forEach(function (au) {
       var r = au.getBoundingClientRect();
@@ -3038,6 +3094,40 @@
                         quality: "", codec: "", container: extOf(u) }] });
         }
       });
+      // YouTube playlist/feed: each watch link is a video item with
+      // its exact id (the playlist URL itself is never an item).
+      if (/(^|\.)youtube\.com$/.test(location.hostname)) {
+        var seenYt = {};
+        items.forEach(function (it) {
+          var U0 = (typeof SharafMediaUtils !== "undefined") ? SharafMediaUtils : null;
+          var id0 = U0 && U0.youtubeVideoId ? U0.youtubeVideoId(it.sendUrl) : "";
+          if (id0) seenYt[id0] = 1;
+        });
+        deepQueryAll("a[href*='/watch'],a[href*='/shorts/']").slice(0, 300)
+          .forEach(function (a) {
+            if (items.length >= 300) return;
+            var U = (typeof SharafMediaUtils !== "undefined") ? SharafMediaUtils : null;
+            var id = U && U.youtubeVideoId ? U.youtubeVideoId(a.href) : "";
+            if (!id || seenYt[id]) return;
+            seenYt[id] = 1;
+            var card = a.closest && a.closest(
+              "ytd-playlist-video-renderer,ytd-video-renderer," +
+              "ytd-rich-item-renderer,ytd-compact-video-renderer");
+            var titleEl = card && card.querySelector(
+              "#video-title,yt-formatted-string#video-title");
+            var name = ((titleEl && (titleEl.getAttribute("title") ||
+                        titleEl.textContent)) ||
+                        a.getAttribute("title") ||
+                        a.getAttribute("aria-label") || "").trim().slice(0, 160);
+            items.push({ kind: "video",
+              sendUrl: "https://www.youtube.com/watch?v=" + id,
+              srcUrl: "", pageUrl: location.href,
+              name: name || "YouTube video",
+              thumb: "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg",
+              previewUrl: "", quality: "", width: 0, height: 0,
+              codec: "", duration: 0, size: 0, formats: [] });
+          });
+      }
       // Media links always; file links too after «اجمع كل روابط الصفحة».
       var mediaExt = /^(mp4|webm|mov|mkv|m4v|avi|mp3|m4a|ogg|oga|wav|flac|opus|aac|jpg|jpeg|png|gif|webp|avif|m3u8|mpd)$/;
       var fileExt = /^(pdf|zip|rar|7z|tar|gz|xz|exe|msi|dmg|iso|apk|doc|docx|xls|xlsx|ppt|pptx|txt|epub|torrent)$/;

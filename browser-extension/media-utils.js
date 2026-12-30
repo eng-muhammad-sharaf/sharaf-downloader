@@ -341,11 +341,22 @@
     });
     return best;
   }
+  // Exact YouTube video id from a watch/shorts/embed/live/youtu.be
+  // URL or from the video's own thumbnail URL. A playlist URL alone
+  // has no video id and must never be sent as a single video.
+  function youtubeVideoId(url) {
+    var m = String(url || "").match(
+      /(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|embed\/|live\/)|youtu\.be\/|i\.ytimg\.com\/vi\/)([A-Za-z0-9_-]{6,})/);
+    return m ? m[1] : "";
+  }
+  function canonicalYoutubeUrl(url) {
+    var id = youtubeVideoId(url);
+    return id ? "https://www.youtube.com/watch?v=" + id : "";
+  }
   // YouTube's own thumbnail for a watch/shorts/embed/live URL.
   function youtubeThumb(url) {
-    var m = String(url || "").match(
-      /(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
-    return m ? "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" : "";
+    var id = youtubeVideoId(url);
+    return id ? "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg" : "";
   }
 
   // Document signatures the app must accept as a captured file.
@@ -393,6 +404,8 @@
     codecLabel: codecLabel,
     chooseThumb: chooseThumb,
     youtubeThumb: youtubeThumb,
+    youtubeVideoId: youtubeVideoId,
+    canonicalYoutubeUrl: canonicalYoutubeUrl,
     fileSignatureOk: fileSignatureOk,
     waGuardMatch: waGuardMatch
   };

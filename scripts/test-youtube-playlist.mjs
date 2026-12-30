@@ -1,0 +1,15 @@
+import { createRequire } from "module";
+const require = createRequire(import.meta.url);
+const U = require("../browser-extension/media-utils.js");
+let n = 0, fail = 0;
+const eq = (got, want, name) => { n++; if (got !== want) { fail++; console.log("FAIL", name, got, "!=", want); } };
+const PL = "PLBVJZMfxcrJliNbuEn2vNTLX-oE1YBa68";
+eq(U.youtubeVideoId(`https://www.youtube.com/watch?v=K7S8EDtK2UQ&list=${PL}&index=5`), "K7S8EDtK2UQ", "watch in playlist");
+eq(U.canonicalYoutubeUrl(`https://www.youtube.com/watch?v=K7S8EDtK2UQ&list=${PL}&index=5`), "https://www.youtube.com/watch?v=K7S8EDtK2UQ", "canonical strips list");
+eq(U.youtubeVideoId(`https://www.youtube.com/playlist?list=${PL}`), "", "playlist alone has no video");
+eq(U.youtubeVideoId("https://i.ytimg.com/vi/K7S8EDtK2UQ/hqdefault.jpg"), "K7S8EDtK2UQ", "thumbnail id");
+eq(U.youtubeVideoId("https://www.youtube.com/shorts/abcDEF123_-"), "abcDEF123_-", "shorts");
+eq(U.youtubeVideoId("https://youtu.be/abcDEF123_-?list=" + PL), "abcDEF123_-", "youtu.be");
+eq(U.youtubeThumb(`https://www.youtube.com/watch?v=K7S8EDtK2UQ&list=${PL}`), "https://i.ytimg.com/vi/K7S8EDtK2UQ/hqdefault.jpg", "thumb");
+console.log(`youtube playlist tests: ${n - fail}/${n} passed`);
+process.exit(fail ? 1 : 0);

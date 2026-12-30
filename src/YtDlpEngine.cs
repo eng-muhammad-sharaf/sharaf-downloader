@@ -219,7 +219,7 @@ namespace SharafDownloader
                     // No cookies for prefetch: public title fast; login titles resolve in download run.
                     tp.StartInfo.Arguments = "--no-playlist --no-warnings --skip-download --socket-timeout 15 --print %(title)s"
                         + (File.Exists(Path.Combine(baseDir, "tools", "deno.exe")) ? " --js-runtimes " + Quote("deno:" + Path.Combine(baseDir, "tools", "deno.exe")) : "")
-                        + " " + Quote(url);
+                        + " " + Quote(NormalizeYoutubeUrl(url));
                     tp.StartInfo.UseShellExecute = false; tp.StartInfo.CreateNoWindow = true;
                     tp.StartInfo.RedirectStandardOutput = true; tp.StartInfo.RedirectStandardError = true;
                     tp.StartInfo.StandardOutputEncoding = System.Text.Encoding.UTF8;
@@ -271,6 +271,26 @@ namespace SharafDownloader
             if (!string.IsNullOrWhiteSpace(CookiesFilePath) && File.Exists(CookiesFilePath)) return " --cookies " + Quote(CookiesFilePath);
             string b = !string.IsNullOrWhiteSpace(browserOverride) ? browserOverride : CookieBrowser;
             return string.IsNullOrEmpty(b) || b == "none" ? "" : " --cookies-from-browser " + b;
+        }
+        // A watch URL inside a playlist must download that one video:
+        // strip list/index so yt-dlp never treats it as the playlist.
+        public static string NormalizeYoutubeUrl(string url)
+        {
+            try {
+                Uri uri;
+                if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out uri)) return url;
+                string host = uri.Host.ToLowerInvariant();
+                if (!host.EndsWith("youtube.com") && host != "youtu.be") return url;
+                var m = Regex.Match(uri.Query, @"[?&]v=([A-Za-z0-9_-]{6,})");
+                if (m.Success) return "https://www.youtube.com/watch?v=" + m.Groups[1].Value;
+                m = Regex.Match(uri.AbsolutePath, @"^/(?:shorts|live|embed)/([A-Za-z0-9_-]{6,})");
+                if (m.Success) return "https://www.youtube.com/watch?v=" + m.Groups[1].Value;
+                if (host == "youtu.be") {
+                    m = Regex.Match(uri.AbsolutePath, @"^/([A-Za-z0-9_-]{6,})");
+                    if (m.Success) return "https://www.youtube.com/watch?v=" + m.Groups[1].Value;
+                }
+            } catch { }
+            return url;
         }
         private static bool IsPlaylistUrl(string url)
         {
@@ -417,6 +437,7 @@ namespace SharafDownloader
         {
             try
             {
+                item.Url = NormalizeYoutubeUrl(item.Url);
                 DownloadOutcome outcome = ExecuteCore(item, pauseToken, cancelToken, onProgressChanged);
                 if (outcome.Success && !outcome.WasPaused && !outcome.WasCancelled)
                     outcome = EnforceMediaFormat(item, outcome, pauseToken, cancelToken, onProgressChanged, true);
@@ -1741,6 +1762,7 @@ namespace SharafDownloader
                 && !string.IsNullOrWhiteSpace(item.FileName))
                 outputTemplate = Path.Combine(staging, item.FileName);
 
+            item.Url = NormalizeYoutubeUrl(item.Url);
             bool playlist = IsPlaylistUrl(item.Url);
             if (playlist) outputTemplate = Path.Combine(staging, "%(playlist_title)s", "%(playlist_index)02d - %(title)s.%(ext)s");
             if (safeName) outputTemplate = Path.Combine(staging, "%(id)s.%(ext)s");
