@@ -45,7 +45,7 @@ namespace SharafDownloader
     public class DownloadEngine
     {
         public const int DefaultBufferSize = 65536;
-        public const string DefaultUserAgent = "SharafDownloader/2.1 (Windows NT 10.0; Win64; x64)";
+        public const string DefaultUserAgent = AppInfo.UserAgent;
 
         public long MinSegmentSizeBytes { get; set; }
         public long MinDynamicSplitBytes { get; set; }
@@ -1036,8 +1036,14 @@ namespace SharafDownloader
 
                         long crStart, crEnd, crTotal;
                         string crHeader = resp.Headers["Content-Range"];
-                        if (!Formatters.ParseContentRangeTotal(crHeader, out crStart, out crEnd, out crTotal) || crStart != rangeStart)
+                        if (!Formatters.ParseContentRangeTotal(crHeader, out crStart, out crEnd, out crTotal)
+                            || crStart != rangeStart || crEnd < crStart || crEnd > rangeEnd
+                            || (crTotal >= 0 && crTotal <= crEnd)
+                            || (resp.ContentLength >= 0 && resp.ContentLength != crEnd - crStart + 1))
                         {
+                            // A 206 whose Content-Range does not match
+                            // the requested segment is not this segment;
+                            // fall back instead of writing wrong bytes.
                             try { req.Abort(); } catch { }
                             return true;
                         }
@@ -1199,22 +1205,35 @@ namespace SharafDownloader
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     {
                         bool appendMode = false;
-                        if (canResumeOffset && resp.StatusCode == HttpStatusCode.PartialContent)
+                        if (resp.StatusCode == HttpStatusCode.PartialContent)
                         {
                             long crStart, crEnd, crTotal;
                             string crHeader = resp.Headers["Content-Range"];
-                            if (Formatters.ParseContentRangeTotal(crHeader, out crStart, out crEnd, out crTotal) && crStart == startOffset)
+                            if (!Formatters.ParseContentRangeTotal(crHeader, out crStart, out crEnd, out crTotal)
+                                || crStart != startOffset || crEnd < crStart
+                                || (crTotal >= 0 && crTotal <= crEnd)
+                                || (resp.ContentLength >= 0 && resp.ContentLength != crEnd - crStart + 1))
                             {
-                                appendMode = true;
-                                if (crTotal >= 0) item.TotalBytes = crTotal;
+                                // A 206 starting anywhere but the resume
+                                // offset is a slice of the file, never
+                                // the whole file: refuse it and retry
+                                // from the preserved partial instead of
+                                // writing the slice as a complete file.
+                                try { req.Abort(); } catch { }
+                                throw new IOException(Loc.T(
+                                    "أرسل الخادم نطاقًا غير مطابق لنقطة الاستكمال.",
+                                    "Server sent a range that does not match the resume offset."));
                             }
+                            appendMode = canResumeOffset;
+                            if (crTotal >= 0) item.TotalBytes = crTotal;
                         }
 
                         if (!appendMode)
                         {
                             startOffset = 0;
                             item.DownloadedBytes = 0;
-                            if (resp.ContentLength >= 0) item.TotalBytes = resp.ContentLength;
+                            if (resp.StatusCode == HttpStatusCode.OK && resp.ContentLength >= 0)
+                                item.TotalBytes = resp.ContentLength;
                         }
 
                         FileMode mode = appendMode ? FileMode.OpenOrCreate : FileMode.Create;

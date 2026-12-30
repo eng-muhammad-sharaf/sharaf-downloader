@@ -4,8 +4,8 @@
   // open keep an ORPHANED old content script — its button/menu still
   // show, but chrome.runtime is dead, so choosing Audio/Video sent
   // nothing. A newer injection must replace it, not return early.
-  if (window.__sharafVersion >= 79) return;
-  window.__sharafVersion = 79;
+  if (window.__sharafVersion >= 84) return;
+  window.__sharafVersion = 84;
   try {
     document.querySelectorAll("[data-sharaf-overlay]").forEach(function (h) { h.remove(); });
   } catch (e) {}
@@ -332,7 +332,311 @@
     var id = waStatusId(vsrc);
     var name = "WhatsApp status" + (id ? " " + id : "") +
       (mediaType === "audio" ? ".mp3" : ".mp4");
-    uploadCaptured(vsrc, name, mediaType, quality || "best", btn);
+    return uploadCaptured(vsrc, name, mediaType, quality || "best", btn);
+  }
+  // ---- WhatsApp chat messages (video / voice / document) ----
+  // In chat, a video message is a thumbnail (no <video> src until
+  // the viewer opens), a voice message's <audio> src is blob:, and
+  // a document has no media element at all — so only images got a
+  // working mark. Classify the exact message block and capture
+  // that item itself, never its thumbnail.
+  function waBlockInfo(blk) {
+    var testIds = [];
+    try {
+      blk.querySelectorAll("[data-testid]").forEach(function (el) {
+        testIds.push(el.getAttribute("data-testid") || "");
+      });
+      if (blk.getAttribute && blk.getAttribute("data-testid"))
+        testIds.push(blk.getAttribute("data-testid"));
+    } catch (e) {}
+    var icons = [], labels = [], hasSlider = false;
+    try {
+      blk.querySelectorAll("[data-icon]").forEach(function (el) {
+        icons.push(el.getAttribute("data-icon") || "");
+      });
+      blk.querySelectorAll("[aria-label]").forEach(function (el) {
+        labels.push(el.getAttribute("aria-label") || "");
+      });
+      blk.querySelectorAll("svg title").forEach(function (el) {
+        icons.push(el.textContent || "");
+      });
+      hasSlider = !!blk.querySelector("[role='slider']");
+    } catch (e) {}
+    return { text: blk.innerText || blk.textContent || "",
+      testIds: testIds, icons: icons, labels: labels,
+      hasSlider: hasSlider,
+      hasVideo: !!(blk.querySelector && blk.querySelector("video")),
+      hasAudio: !!(blk.querySelector && blk.querySelector("audio")),
+      hasImg: !!(blk.querySelector && blk.querySelector("img")) };
+  }
+  function waBlockKind(blk) {
+    if (!blk || !isWhatsApp()) return "";
+    var info = waBlockInfo(blk);
+    if (typeof SharafMediaUtils !== "undefined" &&
+        SharafMediaUtils.classifyWhatsAppBlock)
+      return SharafMediaUtils.classifyWhatsAppBlock(info);
+    return "";
+  }
+  function waMessageBlock(el) {
+    if (!el || !el.closest) return null;
+    return el.closest("[data-id]");
+  }
+  function waWaitFor(fn, timeoutMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var v = null;
+        try { v = fn(); } catch (e) {}
+        if (v) return resolve(v);
+        if (Date.now() - t0 > timeoutMs) return resolve(null);
+        setTimeout(poll, 250);
+      })();
+    });
+  }
+  async function sendWhatsAppBlock(blk, mediaType, quality, btn) {
+    // Video message in chat: open ITS viewer, capture the exact
+    // viewer stream, then close the viewer again.
+    var inner = blk.querySelector && blk.querySelector("video");
+    var innerSrc = inner && (inner.currentSrc || inner.src || "");
+    if (inner && /^(blob:|https?:)/.test(innerSrc || "")) {
+      sendWhatsApp(inner, mediaType, quality, btn); return;
+    }
+    btn.classList.add("busy");
+    var thumb = blk.querySelector &&
+      (blk.querySelector("[data-testid='video-thumb']") ||
+       blk.querySelector("img"));
+    if (thumb) thumb.click();
+    var viewer = await waWaitFor(function () {
+      var vids = Array.prototype.slice.call(
+        document.querySelectorAll("video"));
+      var best = null, bestArea = 0;
+      vids.forEach(function (v) {
+        if (blk.contains(v)) return;
+        var src = v.currentSrc || v.src || "";
+        if (!/^(blob:|https?:)/.test(src)) return;
+        var r = v.getBoundingClientRect();
+        if (r.width * r.height > bestArea) {
+          bestArea = r.width * r.height; best = v;
+        }
+      });
+      return best;
+    }, 10000);
+    btn.classList.remove("busy");
+    if (!viewer) {
+      btn.classList.add("err");
+      btn.title = "Sharaf Downloader \u2014 whatsapp_video_not_opened";
+      setTimeout(function () { btn.classList.remove("err"); }, 2500);
+      return;
+    }
+    await sendWhatsApp(viewer, mediaType, quality, btn);
+    try {
+      document.dispatchEvent(new KeyboardEvent("keydown",
+        { key: "Escape", bubbles: true }));
+    } catch (e) {}
+  }
+  function waArmBlobCapture() {
+    // Arm the MAIN-world hook, then resolve with the exact blob
+    // WhatsApp creates for THIS document download click.
+    return new Promise(function (resolve) {
+      var id = "wa" + Date.now() + Math.random().toString(36).slice(2, 10);
+      var timer = setTimeout(function () {
+        window.removeEventListener("message", onMsg); resolve(null);
+      }, 20000);
+      function onMsg(e) {
+        if (e.source !== window) return;
+        var d = e.data;
+        if (!d || d.__sharafWa !== "blob" || d.id !== id) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(d);
+      }
+      window.addEventListener("message", onMsg);
+      window.postMessage({ __sharafWa: "arm", id: id }, "*");
+      // Expose the ack wait so the click happens only after the
+      // MAIN-world hook is actually armed (postMessage is async;
+      // clicking first raced the hook on fast decrypts).
+      waArmAck = new Promise(function (res) {
+        var t = setTimeout(function () { res(false); }, 2500);
+        function onAck(e) {
+          if (e.source !== window) return;
+          var d = e.data;
+          if (d && d.__sharafWa === "armed" && d.id === id) {
+            clearTimeout(t);
+            window.removeEventListener("message", onAck);
+            res(true);
+          }
+        }
+        window.addEventListener("message", onAck);
+      });
+    });
+  }
+  var waArmAck = null;
+  function waVoicePlayButton(blk) {
+    if (!blk || !blk.querySelector) return null;
+    var btn = blk.querySelector(
+      "[data-testid='audio-play'], [data-testid='ptt-play'], " +
+      "[data-testid='audio-pause'], [data-testid='ptt-pause']");
+    if (btn) return btn.closest ? (btn.closest("button,[role='button']") || btn) : btn;
+    var icons = blk.querySelectorAll(
+      "[data-icon='audio-play'], [data-icon='ptt-play'], " +
+      "[data-icon='audio-pause'], [data-icon='ptt-pause']");
+    for (var i = 0; i < icons.length; i++) {
+      var host = icons[i].closest &&
+        icons[i].closest("button,[role='button']");
+      if (host) return host;
+    }
+    var labelled = blk.querySelectorAll("button[aria-label], [role='button'][aria-label]");
+    for (var j = 0; j < labelled.length; j++) {
+      var lab = labelled[j].getAttribute("aria-label") || "";
+      if (/play|pause|voice|audio|تشغيل|إيقاف|صوت/i.test(lab) &&
+          !/download|تنزيل|menu|قائمة/i.test(lab))
+        return labelled[j];
+    }
+    // Fallback: the button beside the seek slider is the play control.
+    var slider = blk.querySelector("[role='slider']");
+    if (slider) {
+      var node = slider;
+      for (var k = 0; k < 6 && node; k++) {
+        node = node.parentElement;
+        if (!node || !node.querySelector) continue;
+        var cand = node.querySelector("button, [role='button']");
+        if (cand && !slider.contains(cand)) return cand;
+      }
+    }
+    return null;
+  }
+  function waVoiceIsPause(btn) {
+    if (!btn) return false;
+    var hay = ((btn.getAttribute && btn.getAttribute("aria-label")) || "") +
+      " " + ((btn.getAttribute && btn.getAttribute("data-testid")) || "") +
+      " " + (btn.innerHTML || "");
+    return /pause|إيقاف مؤقت|audio-pause|ptt-pause/i.test(hay);
+  }
+  function waArmVoiceCapture() {
+    return new Promise(function (resolve) {
+      var id = "wav" + Date.now() + Math.random().toString(36).slice(2, 10);
+      var timer = setTimeout(function () {
+        window.removeEventListener("message", onMsg); resolve(null);
+      }, 25000);
+      function onMsg(e) {
+        if (e.source !== window) return;
+        var d = e.data;
+        if (!d || d.__sharafWaVoice !== "blob" || d.id !== id) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(d);
+      }
+      window.addEventListener("message", onMsg);
+      window.postMessage({ __sharafWaVoice: "arm", id: id }, "*");
+      waVoiceAck = new Promise(function (res) {
+        var t = setTimeout(function () { res(false); }, 2500);
+        function onAck(e) {
+          if (e.source !== window) return;
+          var d = e.data;
+          if (d && d.__sharafWaVoice === "armed" && d.id === id) {
+            clearTimeout(t);
+            window.removeEventListener("message", onAck);
+            res(true);
+          }
+        }
+        window.addEventListener("message", onAck);
+      });
+    });
+  }
+  var waVoiceAck = null;
+  async function sendWhatsAppFile(blk, btn) {
+    var kind = waBlockKind(blk);
+    var text = blk.innerText || blk.textContent || "";
+    if (kind === "audio" || blk.tagName === "AUDIO") {
+      var au = blk.tagName === "AUDIO" ? blk
+        : (blk.querySelector && blk.querySelector("audio"));
+      var src = au && (au.currentSrc || au.src || "");
+      if (!/^(blob:|https?:)/.test(src || "")) {
+        // Voice notes have no <audio> in the DOM: WhatsApp decrypts
+        // in a worker and plays through a detached Audio(). Arm the
+        // MAIN-world play() hook, click THIS record's play control,
+        // and capture the exact detached source it plays.
+        if (!(await ensureMainHelper()))
+          throw new Error("main_helper_missing");
+        var voiceP = waArmVoiceCapture();
+        if (waVoiceAck) await waVoiceAck;
+        var play = waVoicePlayButton(blk);
+        debugLog("wa-voice arm play=" + !!play +
+          " pause=" + waVoiceIsPause(play));
+        if (play && waVoiceIsPause(play)) {
+          play.click(); // pause, then play again under the arm
+          await new Promise(function (r) { setTimeout(r, 350); });
+          play = waVoicePlayButton(blk) || play;
+        }
+        if (play) play.click();
+        var captured = await Promise.race([voiceP, (async function () {
+          var domSrc = await waWaitFor(function () {
+            var a2 = blk.querySelector && blk.querySelector("audio");
+            var s2 = a2 && (a2.currentSrc || a2.src || "");
+            return /^(blob:|https?:)/.test(s2 || "") ? s2 : null;
+          }, 20000);
+          return domSrc ? { url: domSrc } : null;
+        })()]);
+        src = captured && captured.url || "";
+        debugLog("wa-voice captured=" + !!src + " scheme=" +
+          String(src).split(":")[0]);
+        var au2 = blk.querySelector && blk.querySelector("audio");
+        if (au2) { try { au2.pause(); } catch (e) {} }
+      }
+      if (!/^(blob:|https?:)/.test(src || ""))
+        throw new Error("whatsapp_audio_not_found");
+      var okA = await uploadCaptured(src, "WhatsApp audio.mp3",
+        "audio", "best", btn);
+      if (!okA) throw new Error("whatsapp_audio_capture_failed");
+      return;
+    }
+    if (kind === "file") {
+      var name = (typeof SharafMediaUtils !== "undefined" &&
+                  SharafMediaUtils.waFileName)
+        ? SharafMediaUtils.waFileName(text) : "";
+      if (!name) throw new Error("whatsapp_file_not_identified");
+      if (!(await ensureMainHelper()))
+        throw new Error("main_helper_missing");
+      // Arm the background download guard too: if WhatsApp still
+      // starts a browser blob download, it is PAUSED (not lost)
+      // until the app confirms, then cancelled; on failure resumed.
+      try { await runtimeSend({ type: "sharaf-wa-file-arm",
+        fileName: name }, 5000); } catch (e) {}
+      var waDone = async function (ok) {
+        try { await runtimeSend({ type: "sharaf-wa-file-done",
+          ok: !!ok }, 5000); } catch (e) {}
+      };
+      var blobP = waArmBlobCapture();
+      if (waArmAck) await waArmAck;
+      var dl = blk.querySelector &&
+        blk.querySelector("[data-testid='document-download'], " +
+          "[data-testid='document-thumb'], " +
+          "button[aria-label*='ownload'], [role='button'][aria-label*='ownload']");
+      if (dl) dl.click();
+      var blob = await Promise.race([blobP, (async function () {
+        // document-thumb opens the PDF viewer instead of saving;
+        // its own download control is the real save trigger.
+        for (var i = 0; i < 16; i++) {
+          await new Promise(function (r) { setTimeout(r, 500); });
+          var vb = document.querySelector(
+            "[data-testid='media-viewer'] [data-testid='document-download'], " +
+            "[data-testid='media-viewer'] button[aria-label*='ownload'], " +
+            "button[aria-label='Download'], [role='button'][aria-label='Download']");
+          if (vb && !blk.contains(vb)) { vb.click(); break; }
+        }
+        return blobP;
+      })()]);
+      if (!blob || !/^blob:/.test(blob.url || "")) {
+        await waDone(false);
+        throw new Error("whatsapp_file_not_captured");
+      }
+      var okF = await uploadCaptured(blob.url, blob.name || name,
+        "file", "best", btn);
+      await waDone(okF);
+      if (!okF) throw new Error("whatsapp_file_capture_failed");
+      return;
+    }
+    throw new Error("unsupported_file_block");
   }
 
   // ---- Instagram Story: exact item only ----
@@ -524,6 +828,12 @@
     btn.classList.add("busy");
     try {
       var text = (block.innerText || block.textContent || "");
+      if (isWhatsApp()) {
+        await sendWhatsAppFile(block, btn);
+        btn.classList.remove("busy"); btn.classList.add("ok");
+        setTimeout(function () { btn.classList.remove("ok"); }, 1800);
+        return;
+      }
       var isAudio = block.tagName === "AUDIO" ||
         /\.(mp3|ogg|oga|wav|flac|m4a|opus|aac)(\s|$)/i.test(text) ||
         !!(block.querySelector && block.querySelector("audio"));
@@ -537,6 +847,13 @@
           referer: location.href, pageUrl: location.href, srcUrl: "",
           mediaType: isAudio ? "audio" : "video", quality: "best" }, 30000);
         if (!r || !r.ok) throw new Error((r && r.error) || "app_not_reachable");
+      } else if (block.tagName === "AUDIO" && /^blob:/.test(block.currentSrc || block.src || "")) {
+        var okA = await uploadCaptured(block.currentSrc || block.src,
+          "Audio.mp3", "audio", "best", btn);
+        if (!okA) throw new Error("audio_capture_failed");
+        btn.classList.remove("busy"); btn.classList.add("ok");
+        setTimeout(function () { btn.classList.remove("ok"); }, 1800);
+        return;
       } else if (block.tagName === "AUDIO" && /^https?:\/\//.test(block.currentSrc || block.src || "")) {
         var r2 = await runtimeSend({ type: "sharaf-download",
           url: block.currentSrc || block.src, referer: location.href,
@@ -783,6 +1100,10 @@
       // the mark: the file block gets the single mark instead.
       if (/(^|\.)telegram\.org$/.test(location.hostname) && img.closest &&
           isTelegramFileBlock(img.closest("[data-message-id]"))) return false;
+      if (isWhatsApp() && img.closest) {
+        var waBlk = waMessageBlock(img);
+        if (waBlk && waBlockKind(waBlk)) return false;
+      }
       if (r.bottom < -1200 || r.top > innerHeight + 1200) return false;
       var src = img.currentSrc || img.src || "";
       if (!/^(https?:|blob:)/.test(src) && !img.getAttribute("srcset")) return false;
@@ -895,13 +1216,13 @@
     if (!d || typeof d !== "object" || !d.id) return;
     if (d.__sharafTg === "stream-meta" || d.__sharafTg === "stream-chunk" ||
         d.__sharafTg === "stream-end") {
-      if (d.version !== 14) return;
+      if (d.version !== 16) return;
       var h = tgStreamHandlers.get(d.id);
       if (h) h(d);
       return;
     }
     if (d.__sharafTg !== "range-result" && d.__sharafTg !== "pong") return;
-    if (d.version !== 14) return; // stale helper from before a reload
+    if (d.version !== 16) return; // stale helper from before a reload
     var p = tgPending.get(d.id);
     if (p) { tgPending.delete(d.id); p(d); }
   });
@@ -1171,7 +1492,13 @@
               var buf = d.buf;
               if (!firstChecked) {
                 firstChecked = true;
-                if (!looksLikeMediaStart(buf)) throw new Error("not_media");
+                var sigOk = looksLikeMediaStart(buf) ||
+                  (mediaType === "file" &&
+                   typeof SharafMediaUtils !== "undefined" &&
+                   SharafMediaUtils.fileSignatureOk &&
+                   SharafMediaUtils.fileSignatureOk(
+                     new Uint8Array(buf.slice(0, 16))));
+                if (!sigOk) throw new Error("not_media");
                 uploadId = "tg" + Date.now() + Math.random().toString(36).slice(2, 10);
                 var start = await runtimeSend({ type: "sharaf-upload-start",
                   uploadId: uploadId, itemId: opts.itemId || "",
@@ -2024,6 +2351,8 @@
     host.setAttribute("data-sharaf-v69", "1");
     host.setAttribute("data-sharaf-v70", "1");
     host.setAttribute("data-sharaf-v71", "1");
+    host.setAttribute("data-sharaf-v72", "1");
+    host.setAttribute("data-sharaf-v73", "1");
     host.style.cssText = "position:fixed;z-index:2147483647;left:0;top:0;width:0;height:0;" +
       "pointer-events:none;margin:0;padding:0;border:0;background:transparent";
     var shadow = host.attachShadow({ mode: "open" });
@@ -2060,7 +2389,7 @@
         return "<div class='item' data-quality='" + q[0] + "'><span>" + q[1] + "</span></div>";
       }).join("") +
       "</div></div>" +
-      ((kind || "video") === "video"
+      ((kind || "video") === "video" || kind === "wa-video"
         ? "<div class='item' data-act='thumb'><span>🖼 Image / صورة</span><span class='arrow'>JPG</span></div>"
         : "") +
       "</div></div>";
@@ -2085,13 +2414,20 @@
     shadow.querySelector("[data-act='audio']").addEventListener("click", function (e) {
       e.preventDefault(); e.stopPropagation();
       entry.open = false; menu.classList.remove("open");
-      send(video, "audio", "best", btn);
+      if (entry.kind === "wa-video")
+        sendWhatsAppBlock(video, "audio", "best", btn);
+      else send(video, "audio", "best", btn);
     });
     var thumbItem = shadow.querySelector("[data-act='thumb']");
     if (thumbItem) thumbItem.addEventListener("click", function (e) {
       e.preventDefault(); e.stopPropagation();
       entry.open = false; menu.classList.remove("open");
-      sendThumbnail(video, btn);
+      if (entry.kind === "wa-video") {
+        var waImg = video.querySelector && video.querySelector("img");
+        if (waImg) sendImage(waImg, btn);
+        else { btn.classList.add("err");
+          setTimeout(function () { btn.classList.remove("err"); }, 1800); }
+      } else sendThumbnail(video, btn);
     });
     videoItem.addEventListener("click", function (e) {
       // Tap/click toggles quality submenu (hover also opens it)
@@ -2103,7 +2439,10 @@
       el.addEventListener("click", function (e) {
         e.preventDefault(); e.stopPropagation();
         entry.open = false; menu.classList.remove("open");
-        send(video, "video", el.getAttribute("data-quality"), btn);
+        if (entry.kind === "wa-video")
+        sendWhatsAppBlock(video, "video",
+          el.getAttribute("data-quality"), btn);
+      else send(video, "video", el.getAttribute("data-quality"), btn);
       });
     });
     // Logo appears ONLY while the mouse is over the video (top-left),
@@ -2145,7 +2484,8 @@
         if (r.width < 90 || r.height < 36) return;
         infos.push({ el: el, entry: entry, r: r,
           rank: (entry.open || entry.btn.classList.contains("busy")) ? 100
-            : entry.kind === "video" ? 30 : entry.kind === "file" ? 20 : 10,
+            : (entry.kind === "video" || entry.kind === "wa-video") ? 30
+            : entry.kind === "file" ? 20 : 10,
           area: r.width * r.height });
       });
       infos.sort(function (a, b) {
@@ -2183,7 +2523,7 @@
       var style = getComputedStyle(video);
       var visible = isMainIgStoryMedia(video) && isMainFbStoryMedia(video) && !suppressed.has(video) && (entry.hover || entry.hostHover || entry.open ||
           entry.btn.classList.contains("busy")) &&
-        r.width >= (entry.kind === "video" ? 120 : 90) && r.height >= (entry.kind === "video" ? 68 : entry.kind === "file" ? 36 : 55) &&
+        r.width >= (entry.kind === "video" ? 120 : 90) && r.height >= (entry.kind === "video" ? 68 : (entry.kind === "file" || entry.kind === "wa-video") ? 36 : 55) &&
         r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth &&
         style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0.05;
       if (entry.lastVisible !== visible) {
@@ -2217,7 +2557,7 @@
     // Orphaned older scripts keep re-appending their overlay host on
     // their own timers; remove any host that is not ours, every scan.
     try {
-      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v71])")
+      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v73])")
         .forEach(function (h) { h.remove(); });
     } catch (e) {}
     document.querySelectorAll("video").forEach(function (v) {
@@ -2230,6 +2570,19 @@
       var r = au.getBoundingClientRect();
       if (!entries.has(au) && r.width >= 90 && r.height >= 30) makeEntry(au, "file");
     });
+    // WhatsApp chat video/voice/document messages: mark the exact
+    // message block (its thumbnail image is suppressed above).
+    if (isWhatsApp()) {
+      document.querySelectorAll("[data-id]").forEach(function (blk) {
+        if (entries.has(blk)) return;
+        var kind = waBlockKind(blk);
+        if (!kind) return;
+        var r = blk.getBoundingClientRect();
+        if (r.width >= 90 && r.height >= 36 &&
+            r.bottom > -1200 && r.top < innerHeight + 1200)
+          makeEntry(blk, kind === "video" ? "wa-video" : "file");
+      });
+    }
     // Telegram Web file/document/audio/voice messages: no video/img
     // element carries them, so mark the message block itself.
     if (/(^|\.)telegram\.org$/.test(location.hostname)) {
@@ -2305,7 +2658,7 @@
   new MutationObserver(function () {
     // Kill orphan overlays the instant they re-append themselves.
     try {
-      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v71])")
+      document.querySelectorAll("[data-sharaf-overlay]:not([data-sharaf-v73])")
         .forEach(function (h) { h.remove(); });
     } catch (e) {}
     if (scanQueued) return; scanQueued = true;
@@ -2316,5 +2669,574 @@
   // Heartbeat keeps the service worker reachable from long-open pages
   // and detects a dead context early.
   setInterval(function () { runtimeSendOnce({ type: "sharaf-ping" }); }, 20000);
+  // ---- Discovered-media list for the popup (XDM-like) ----
+  // Additive only: this reads the page and reports to the background;
+  // it never creates overlays and never changes the «ش» mark or its
+  // send path. A popup download of an element item is forwarded back
+  // here and runs the very same send/sendImage/sendFile as the mark,
+  // so exact-item resolution (stories, Telegram, WhatsApp, YouTube)
+  // is identical. Unknown metadata stays empty — the popup shows "—",
+  // never an invented number.
+  var mediaRegistry = new Map(); // elementId -> {el, kind}
+  var mediaIds = new WeakMap();
+  var mediaSeq = 0;
+  var mediaIncludeLinks = false;
+  var mediaSignature = "";
+  var mediaSendUrlCache = new WeakMap(); // video -> {src,url,at}
+
+  function mediaElementId(el, kind) {
+    var id = mediaIds.get(el);
+    if (!id) { id = "m" + (++mediaSeq); mediaIds.set(el, id); }
+    mediaRegistry.set(id, { el: el, kind: kind });
+    return id;
+  }
+  function urlFileName(u) {
+    try {
+      var last = new URL(u, location.href).pathname.split("/")
+        .filter(Boolean).pop();
+      return last ? decodeURIComponent(last) : "";
+    } catch (e) { return ""; }
+  }
+  function extOf(u) {
+    var m = String(u || "").split(/[?#]/)[0]
+      .match(/\.([a-z0-9]{2,5})$/i);
+    return m ? m[1].toLowerCase() : "";
+  }
+  function codecOf(typeAttr) {
+    var m = /codecs\s*=\s*"?([^";]+)/i.exec(String(typeAttr || ""));
+    return m ? m[1].trim() : "";
+  }
+  function elementName(el, fallback) {
+    var name = (el.getAttribute && (el.getAttribute("aria-label") ||
+                el.getAttribute("title"))) || el.alt || "";
+    if (!name && el.closest) {
+      var fig = el.closest("figure");
+      var cap = fig && fig.querySelector("figcaption");
+      if (cap) name = cap.textContent || "";
+    }
+    name = String(name || "").trim().slice(0, 160);
+    return name || fallback || "";
+  }
+  function sourceFormats(el) {
+    var out = [];
+    try {
+      el.querySelectorAll("source[src]").forEach(function (so) {
+        var u = so.src || "";
+        if (!/^https?:\/\//i.test(u)) return;
+        var h = so.getAttribute("data-height") ||
+                so.getAttribute("height") || "";
+        var label = so.getAttribute("data-quality") ||
+                    so.getAttribute("label") ||
+                    (h ? h + "p" : "") || extOf(u).toUpperCase();
+        out.push({ url: u, label: label,
+                   quality: /^\d+$/.test(h) ? h : "",
+                   codec: codecOf(so.getAttribute("type")),
+                   container: extOf(u) });
+      });
+    } catch (e) {}
+    return out;
+  }
+
+  // Open shadow roots hide media from document.querySelectorAll
+  // (web-component players/galleries). Walk them recursively.
+  function deepQueryAll(selector) {
+    var out = [], seen = new Set();
+    function walk(rootEl, depth) {
+      if (!rootEl || depth > 6) return;
+      try {
+        rootEl.querySelectorAll(selector).forEach(function (el) {
+          if (!seen.has(el)) { seen.add(el); out.push(el); }
+        });
+        rootEl.querySelectorAll("*").forEach(function (el) {
+          if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+        });
+      } catch (e) {}
+    }
+    walk(document, 0);
+    return out;
+  }
+  function srcsetFormats(srcset, kind) {
+    var out = [];
+    String(srcset || "").split(",").forEach(function (part) {
+      var bits = part.trim().split(/\s+/);
+      var u = bits[0] || "";
+      try { u = new URL(u, location.href).href; } catch (e) { return; }
+      if (!/^https?:\/\//i.test(u)) return;
+      var desc = bits[1] || "";
+      out.push({ url: u, label: desc || extOf(u).toUpperCase(),
+        quality: "", codec: "", container: extOf(u) });
+    });
+    return out;
+  }
+
+
+  // ---- Original thumbnail for a listed video ----
+  // Facebook/Instagram players rarely set poster; the real picture
+  // is an <img> overlay inside the same post block, or a frame of
+  // the element itself. Never borrow a neighbouring post's image:
+  // candidates must overlap the video or sit in its own block.
+  var frameThumbCache = new WeakMap(); // video -> {src,url}
+  function absUrl(u) {
+    try { return u ? new URL(u, location.href).href : ""; }
+    catch (e) { return ""; }
+  }
+  function imgUrlOf(im) {
+    var u = im.currentSrc || im.src || "";
+    if (!/^https?:\/\//i.test(u) && im.getAttribute) {
+      u = im.getAttribute("data-src") ||
+          im.getAttribute("data-original") ||
+          im.getAttribute("data-lazy-src") || u;
+    }
+    u = absUrl(u);
+    return /^https?:\/\//i.test(u) ? u : "";
+  }
+  function blockThumb(el) {
+    try {
+      var vr = el.getBoundingClientRect && el.getBoundingClientRect();
+      var node = el;
+      for (var depth = 0; depth < 8 && node; depth++) {
+        node = node.parentElement;
+        if (!node || !node.querySelectorAll) break;
+        var imgs = node.querySelectorAll("img");
+        if (imgs.length > 40) continue; // feed container, not a block
+        var best = "", bestScore = 0;
+        imgs.forEach(function (im) {
+          if (im === el) return;
+          var u = imgUrlOf(im);
+          if (!u) return;
+          var r = im.getBoundingClientRect && im.getBoundingClientRect();
+          var w = (r && r.width) || im.naturalWidth || im.width || 0;
+          var h = (r && r.height) || im.naturalHeight || im.height || 0;
+          if (w < 100 || h < 60) return; // avatars/icons
+          var score = w * h;
+          if (vr && r && vr.width && vr.height) {
+            var ox = Math.max(0, Math.min(vr.right, r.right) -
+                                  Math.max(vr.left, r.left));
+            var oy = Math.max(0, Math.min(vr.bottom, r.bottom) -
+                                  Math.max(vr.top, r.top));
+            var overlap = ox * oy;
+            if (overlap > 0) score += overlap * 4;
+            else if (depth > 2) return; // far block, no overlap: neighbour risk
+          }
+          if (score > bestScore) { bestScore = score; best = u; }
+        });
+        if (best) return best;
+      }
+    } catch (e) {}
+    return "";
+  }
+  function frameThumb(v, src) {
+    try {
+      var cached = frameThumbCache.get(v);
+      if (cached && cached.src === src) return cached.url;
+      if (!v.videoWidth || !v.videoHeight || v.readyState < 2)
+        return "";
+      var c = document.createElement("canvas");
+      var scale = Math.min(1, 320 / v.videoWidth);
+      c.width = Math.max(1, Math.round(v.videoWidth * scale));
+      c.height = Math.max(1, Math.round(v.videoHeight * scale));
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      var url = c.toDataURL("image/jpeg", 0.72); // throws if tainted
+      if (url && url.length > 200)
+        frameThumbCache.set(v, { src: src, url: url });
+      return url && url.length > 200 ? url : "";
+    } catch (e) { return ""; }
+  }
+  function pageOgImage() {
+    var m = document.querySelector(
+      "meta[property='og:image'],meta[name='twitter:image']," +
+      "meta[property='twitter:image']");
+    return absUrl(m && m.getAttribute("content"));
+  }
+  function videoThumb(v, src, sendUrl, onlyVideo) {
+    var U = (typeof SharafMediaUtils !== "undefined")
+      ? SharafMediaUtils : null;
+    var poster = absUrl(v.poster || (v.getAttribute &&
+      (v.getAttribute("poster") || v.getAttribute("data-poster") ||
+       v.getAttribute("data-thumbnail"))));
+    var cands = [
+      { source: "poster", url: poster },
+      { source: "block", url: blockThumb(v) },
+      { source: "youtube", url: U && U.youtubeThumb
+          ? U.youtubeThumb(sendUrl) || U.youtubeThumb(location.href)
+          : "" },
+      { source: "frame", url: frameThumb(v, src) }
+    ];
+    // og:image belongs to the page's main video only; on a feed it
+    // would be another post's picture.
+    if (onlyVideo) cands.push({ source: "og", url: pageOgImage() });
+    return U && U.chooseThumb ? U.chooseThumb(cands)
+      : (poster || cands[1].url || cands[3].url || "");
+  }
+
+  function collectMedia(includeLinks) {
+    var items = [];
+    var pageTitle = (document.title || "").trim().slice(0, 160);
+    try {
+      var videos = deepQueryAll("video")
+        .slice(0, 50);
+      videos.forEach(function (v, i) {
+        var src = v.currentSrc || v.src || "";
+        if (!src) {
+          var so = v.querySelector && v.querySelector("source[src]");
+          if (so) src = so.src || "";
+        }
+        var sendUrl = "";
+        // pageUrlFor can scan ancestors (Facebook feeds); cache it
+        // per element+src so periodic discovery stays cheap. A new
+        // src (SPA reusing the element) or 15s expiry recomputes.
+        var cached = mediaSendUrlCache.get(v);
+        if (cached && cached.src === src &&
+            Date.now() - cached.at < 15000) {
+          sendUrl = cached.url;
+        } else {
+          try { sendUrl = pageUrlFor(v); } catch (e) {}
+          if (sendUrl)
+            mediaSendUrlCache.set(v, { src: src, url: sendUrl,
+                                       at: Date.now() });
+        }
+        if (!sendUrl && /^https?:\/\//i.test(src)) sendUrl = src;
+        // MSE/blob player with no permalink: still list the exact
+        // element; its download runs the mark send path.
+        if (!sendUrl) sendUrl = location.href;
+        var formats = sourceFormats(v);
+        if (/^https?:\/\//i.test(src) &&
+            !formats.some(function (f) { return f.url === src; })) {
+          formats.unshift({ url: src,
+            label: v.videoHeight ? v.videoHeight + "p"
+                                 : extOf(src).toUpperCase(),
+            quality: v.videoHeight ? String(v.videoHeight) : "",
+            codec: codecOf(v.getAttribute && v.getAttribute("type")),
+            container: extOf(src) });
+        }
+        items.push({
+          elementId: mediaElementId(v, "video"), kind: "video",
+          sendUrl: sendUrl,
+          srcUrl: /^https?:\/\//i.test(src) ? src : "",
+          pageUrl: location.href,
+          name: elementName(v, videos.length === 1 ? pageTitle
+                                                   : urlFileName(src)) ||
+                pageTitle || ("Video " + (i + 1)),
+          thumb: videoThumb(v, src, sendUrl, videos.length === 1),
+          previewUrl: /^https?:\/\//i.test(src) &&
+                      /\.(mp4|webm|m4v)(\?|#|$)/i.test(src) ? src : "",
+          quality: v.videoHeight ? v.videoHeight + "p" : "",
+          width: v.videoWidth || 0, height: v.videoHeight || 0,
+          codec: (formats[0] && formats[0].codec) || "",
+          duration: isFinite(v.duration) && v.duration > 0
+                    ? v.duration : 0,
+          size: 0, formats: formats
+        });
+      });
+      deepQueryAll("audio").slice(0, 50)
+        .forEach(function (au, i) {
+          var src = au.currentSrc || au.src || "";
+          if (!/^https?:\/\//i.test(src)) {
+            var so = au.querySelector && au.querySelector("source[src]");
+            if (so && /^https?:\/\//i.test(so.src || "")) src = so.src;
+          }
+          if (!/^https?:\/\//i.test(src) && !/^blob:/.test(src)) {
+            var lazy = au.getAttribute && (au.getAttribute("data-src") ||
+              au.getAttribute("data-original"));
+            if (lazy) { try { src = new URL(lazy, location.href).href; }
+                        catch (e) {} }
+          }
+          if (!/^https?:\/\//i.test(src) && !/^blob:/.test(src)) return;
+          var formats = sourceFormats(au);
+          items.push({
+            elementId: mediaElementId(au, "audio"), kind: "audio",
+            sendUrl: /^blob:/.test(src) ? location.href : src,
+            srcUrl: /^blob:/.test(src) ? "" : src,
+            pageUrl: location.href,
+            name: elementName(au, urlFileName(src)) ||
+                  ("Audio " + (i + 1)),
+            thumb: "", previewUrl: "",
+            quality: "", width: 0, height: 0,
+            codec: (formats[0] && formats[0].codec) || "",
+            duration: isFinite(au.duration) && au.duration > 0
+                      ? au.duration : 0,
+            size: 0, fileName: urlFileName(src), formats: formats
+          });
+        });
+      deepQueryAll("img").slice(0, 400)
+        .forEach(function (im) {
+          if (items.length >= 250) return;
+          var src = im.currentSrc || im.src || "";
+          if (!/^https?:\/\//i.test(src) && im.getAttribute) {
+            var lazyImg = im.getAttribute("data-src") ||
+              im.getAttribute("data-original") ||
+              im.getAttribute("data-lazy-src") || "";
+            if (lazyImg) { try { src = new URL(lazyImg, location.href).href; }
+                           catch (e) {} }
+          }
+          if (!/^https?:\/\//i.test(src)) return;
+          var w = im.naturalWidth || im.width || 0;
+          var h = im.naturalHeight || im.height || 0;
+          if (w && h && (w < 120 || h < 80)) return; // icons/sprites
+          var url = "";
+          try { url = highestImageUrl(im) || src; } catch (e) { url = src; }
+          items.push({
+            elementId: mediaElementId(im, "image"), kind: "image",
+            sendUrl: url, srcUrl: src, pageUrl: location.href,
+            name: elementName(im, urlFileName(url)) || "Image",
+            thumb: src, previewUrl: src,
+            quality: w && h ? w + "×" + h : "",
+            width: w, height: h, codec: "", duration: 0, size: 0,
+            fileName: imageFileName(im, url),
+            formats: [{ url: url, label: w && h ? w + "×" + h
+                                                : extOf(url).toUpperCase(),
+                        quality: "", codec: "", container: extOf(url) }]
+              .concat(srcsetFormats(im.getAttribute &&
+                im.getAttribute("srcset"), "image"))
+              .concat(im.closest && im.closest("picture")
+                ? Array.from(im.closest("picture")
+                    .querySelectorAll("source[srcset]"))
+                    .flatMap(function (so) {
+                      return srcsetFormats(so.getAttribute("srcset"),
+                                           "image"); })
+                : [])
+          });
+        });
+      // WhatsApp chat blocks (video/voice/document): exact-element
+      // items routed through the same send path as the mark.
+      if (isWhatsApp()) {
+        document.querySelectorAll("[data-id]").forEach(function (blk) {
+          if (items.length >= 250) return;
+          var kind = waBlockKind(blk);
+          if (!kind) return;
+          var text = (blk.innerText || blk.textContent || "").trim();
+          var fname = kind === "file" &&
+            typeof SharafMediaUtils !== "undefined" &&
+            SharafMediaUtils.waFileName
+            ? SharafMediaUtils.waFileName(text) : "";
+          items.push({
+            elementId: mediaElementId(blk, kind), kind: kind,
+            sendUrl: location.href, srcUrl: "", pageUrl: location.href,
+            name: fname || (kind === "video" ? "WhatsApp video"
+              : kind === "audio" ? "WhatsApp audio" : "WhatsApp file"),
+            thumb: blockThumb(blk), previewUrl: "", quality: "",
+            width: 0, height: 0, codec: "", duration: 0, size: 0,
+            fileName: fname, formats: [] });
+        });
+      }
+      // Open Graph / Twitter stream metas (exact page media).
+      [["og:video:secure_url"], ["og:video:url"], ["og:video"],
+       ["twitter:player:stream"]].forEach(function (pair) {
+        var meta = document.querySelector(
+          "meta[property='" + pair[0] + "'],meta[name='" + pair[0] + "']");
+        var u = meta && meta.getAttribute("content");
+        if (u && /^https?:\/\//i.test(u)) {
+          var ogImg = document.querySelector(
+            "meta[property='og:image']");
+          items.push({ kind: "video", sendUrl: u, srcUrl: u,
+            pageUrl: location.href, name: pageTitle || urlFileName(u),
+            thumb: (ogImg && ogImg.getAttribute("content")) || "",
+            previewUrl: /\.(mp4|webm|m4v)(\?|#|$)/i.test(u) ? u : "",
+            quality: "", width: 0, height: 0, codec: "",
+            duration: 0, size: 0,
+            formats: [{ url: u, label: extOf(u).toUpperCase(),
+                        quality: "", codec: "", container: extOf(u) }] });
+        }
+      });
+      // Media links always; file links too after «اجمع كل روابط الصفحة».
+      var mediaExt = /^(mp4|webm|mov|mkv|m4v|avi|mp3|m4a|ogg|oga|wav|flac|opus|aac|jpg|jpeg|png|gif|webp|avif|m3u8|mpd)$/;
+      var fileExt = /^(pdf|zip|rar|7z|tar|gz|xz|exe|msi|dmg|iso|apk|doc|docx|xls|xlsx|ppt|pptx|txt|epub|torrent)$/;
+      deepQueryAll("a[href]").slice(0, 3000)
+        .forEach(function (a) {
+          if (items.length >= 300) return;
+          var href = a.href || "";
+          if (!/^https?:\/\//i.test(href)) return;
+          var ext = extOf(href);
+          var isMedia = mediaExt.test(ext);
+          if (!isMedia && !(includeLinks &&
+              (fileExt.test(ext) || a.hasAttribute("download")))) return;
+          var kind = /^(mp3|m4a|ogg|oga|wav|flac|opus|aac)$/.test(ext)
+                     ? "audio"
+                     : /^(jpg|jpeg|png|gif|webp|avif)$/.test(ext)
+                     ? "image"
+                     : isMedia ? "video" : "file";
+          items.push({ kind: kind, sendUrl: href, srcUrl: href,
+            pageUrl: location.href,
+            name: (a.textContent || "").trim().slice(0, 160) ||
+                  urlFileName(href),
+            thumb: kind === "image" ? href : blockThumb(a),
+            previewUrl: kind === "video" &&
+                        /^(mp4|webm|m4v)$/.test(ext) ? href : "",
+            quality: "", width: 0, height: 0, codec: "",
+            duration: 0, size: 0, fileName: urlFileName(href),
+            formats: [{ url: href, label: ext.toUpperCase(),
+                        quality: "", codec: "", container: ext }] });
+        });
+      // CSS background images (hero/gallery art with no <img>).
+      var bgEls = deepQueryAll("[style*='background'],div,section," +
+        "header,article,a,span,li").slice(0, 2500);
+      bgEls.forEach(function (el) {
+        if (items.length >= 300) return;
+        try {
+          var bg = "";
+          if (el.style && el.style.backgroundImage)
+            bg = el.style.backgroundImage;
+          if (!bg || bg === "none") {
+            var r = el.getBoundingClientRect &&
+                    el.getBoundingClientRect();
+            if (!r || r.width < 160 || r.height < 100) return;
+            bg = getComputedStyle(el).backgroundImage || "";
+          }
+          var m = /url\(["']?([^"')]+)["']?\)/.exec(bg || "");
+          if (!m) return;
+          var bu = new URL(m[1], location.href).href;
+          if (!/^https?:\/\//i.test(bu) ||
+              !/\.(jpg|jpeg|png|webp|avif|gif)(\?|#|$)/i.test(bu)) return;
+          items.push({ kind: "image", sendUrl: bu, srcUrl: bu,
+            pageUrl: location.href,
+            name: elementName(el, urlFileName(bu)) || "Image",
+            thumb: bu, previewUrl: bu, quality: "", width: 0,
+            height: 0, codec: "", duration: 0, size: 0,
+            fileName: urlFileName(bu),
+            formats: [{ url: bu, label: extOf(bu).toUpperCase(),
+                        quality: "", codec: "", container: extOf(bu) }] });
+        } catch (e) {}
+      });
+      // Resources the page already fetched (network truth in-page):
+      // catches lazy/MSE media whose element src is a blob.
+      try {
+        performance.getEntriesByType("resource").slice(-600)
+          .forEach(function (e) {
+            if (items.length >= 300) return;
+            var U = (typeof SharafMediaUtils !== "undefined")
+              ? SharafMediaUtils : null;
+            if (!U || !U.classifyNetworkMedia) return;
+            var info = U.classifyNetworkMedia(e.name, "",
+              e.initiatorType === "img" ? "image"
+              : e.initiatorType === "video" ||
+                e.initiatorType === "audio" ? "media" : "");
+            if (!info) return;
+            var sz = e.encodedBodySize || e.transferSize || 0;
+            if (info.kind === "image" && sz && sz < 8192) return;
+            var nm = U.networkItemName(info.url, info.kind,
+                                       info.container);
+            items.push({ kind: info.kind, sendUrl: info.url,
+              srcUrl: info.url, pageUrl: location.href, name: nm,
+              fileName: nm,
+              thumb: info.kind === "image" ? info.url : "",
+              previewUrl: info.kind === "video" &&
+                /^(mp4|webm|m4v)$/.test(info.container) ? info.url : "",
+              quality: info.quality ? info.quality + "p" : "",
+              width: 0, height: info.quality ? +info.quality : 0,
+              codec: info.codec || "", container: info.container || "",
+              duration: info.duration || 0,
+              size: info.size || sz || 0,
+              formats: [{ url: info.url,
+                label: info.quality ? info.quality + "p"
+                  : (info.container || "").toUpperCase(),
+                quality: info.quality || "", codec: info.codec || "",
+                container: info.container || "",
+                size: info.size || sz || 0 }] });
+          });
+      } catch (e) {}
+    } catch (e) {}
+    mediaRegistry.forEach(function (entry, id) {
+      if (!entry.el.isConnected) mediaRegistry.delete(id);
+    });
+    return items.slice(0, 300);
+  }
+
+  function reportMedia(explicit) {
+    try {
+      var items = collectMedia(mediaIncludeLinks);
+      var sig = items.map(function (it) {
+        return it.kind + ":" + (it.sendUrl || "") + ":" +
+               (it.quality || "") + ":" +
+               String(it.thumb || "").slice(0, 80);
+      }).join("\n");
+      if (!explicit && sig === mediaSignature) return;
+      mediaSignature = sig;
+      runtimeSendOnce({ type: "sharaf-media-found", items: items,
+                        explicit: !!explicit,
+                        pageUrl: location.href }, 8000);
+    } catch (e) {}
+  }
+
+  try {
+    chrome.runtime.onMessage.addListener(function (msg, sender,
+                                                    sendResponse) {
+      if (!msg) return false;
+      if (msg.type === "sharaf-wa-file-retry") {
+        var dl2 = document.querySelector(
+          "[data-testid='document-download'], " +
+          "button[aria-label*='ownload']");
+        if (dl2) dl2.click();
+        sendResponse({ ok: !!dl2 });
+        return false;
+      }
+      if (msg.type === "sharaf-media-scan") {
+        if (msg.includeLinks) mediaIncludeLinks = true;
+        reportMedia(true);
+        sendResponse({ ok: true });
+        return false;
+      }
+      if (msg.type === "sharaf-media-download-element") {
+        var entry = mediaRegistry.get(msg.elementId);
+        if (!entry || !entry.el.isConnected) {
+          collectMedia(mediaIncludeLinks);
+          entry = mediaRegistry.get(msg.elementId);
+        }
+        if (!entry || !entry.el.isConnected) {
+          sendResponse({ ok: false, error: "element_gone" });
+          return false;
+        }
+        var done = false;
+        var timer = setTimeout(function () {
+          if (!done) { done = true;
+            sendResponse({ ok: false, error: "not_confirmed" }); }
+        }, 45000);
+        // The mark's send functions report through btn classes
+        // (busy/ok/err); mirror that into this reply honestly.
+        var fakeBtn = { title: "", classList: {
+          add: function (c) {
+            if (done) return;
+            if (c === "ok" || c === "err") {
+              done = true; clearTimeout(timer);
+              sendResponse({ ok: c === "ok",
+                             error: c === "ok" ? "" : "send_failed" });
+            }
+          },
+          remove: function () {}, contains: function () { return false; }
+        } };
+        try {
+          if (entry.kind === "image") sendImage(entry.el, fakeBtn);
+          else if (entry.kind === "audio" || entry.kind === "file")
+            sendFile(entry.el, fakeBtn);
+          else if (entry.kind === "video" && isWhatsApp() &&
+                   entry.el.tagName !== "VIDEO")
+            sendWhatsAppBlock(entry.el,
+              msg.mediaType === "audio" ? "audio" : "video",
+              msg.quality || "best", fakeBtn);
+          else send(entry.el,
+                    msg.mediaType === "audio" ? "audio" : "video",
+                    msg.quality || "best", fakeBtn);
+        } catch (e) {
+          if (!done) { done = true; clearTimeout(timer);
+            sendResponse({ ok: false,
+                           error: String((e && e.message) || e) }); }
+        }
+        return true; // async sendResponse
+      }
+      return false;
+    });
+  } catch (e) {}
+  setTimeout(function () { reportMedia(false); }, 800);
+  setInterval(function () { reportMedia(false); }, 5000);
+  try {
+    var mediaQueued = false;
+    new MutationObserver(function () {
+      if (mediaQueued) return; mediaQueued = true;
+      setTimeout(function () {
+        mediaQueued = false; reportMedia(false);
+      }, 2500);
+    }).observe(document.documentElement,
+      { childList: true, subtree: true });
+  } catch (e) {}
+
   scan();
 })();

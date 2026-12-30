@@ -10,25 +10,25 @@ code{direction:ltr;unicode-bidi:embed;background:#f6f1e3;padding:0 4px;border-ra
 img.logo{display:block;margin:auto;width:26mm}
 .foot{text-align:center;color:#555;border-top:1px solid #c9a227;margin-top:10mm;padding-top:3mm}
 </style></head><body>
-<img class="logo" src="assets/icon-256.png">
+<img class="logo" src="../assets/icon-256.png">
 <h1>دليل تثبيت Sharaf Downloader</h1>
 <p class="sub">تثبيت البرنامج + إضافة المتصفح على Chrome + ربط Telegram والتنزيل منه</p>
 
 <h2>أولًا: تثبيت البرنامج على ويندوز</h2>
 <ol>
-<li>شغّل ملف <code>SharafDownloader-Setup.exe</code> ودوس Next ثم Install، وسيبه يخلص.</li>
-<li>البرنامج هيتثبت في مجلد المستخدم وهيفتح لوحده، وهيظهر اختصار على سطح المكتب وقائمة Start.</li>
+<li>شغّل ملف الـSetup اللي وصلك، واسمه على شكل <code>SharafDownloader-Setup-2.51.7-win11-light.exe</code> (الرقم هو رقم الإصدار)، ودوس Next ثم Install، وسيبه يخلص. لو الرقم عندك مختلف فده إصدار تاني، والخطوات هي هي.</li>
+<li>البرنامج هيتثبت في مجلد المستخدم وهيظهر اختصار على سطح المكتب وقائمة Start. هو مش بيفتح لوحده: في الصفحة الأخيرة فعّل خيار <code>Run Sharaf Downloader</code> لو عايزه يشتغل فورًا، أو شغّله بعدين من الاختصار.</li>
 <li>لو ظهر تحذير Windows SmartScreen لأن البرنامج غير موقّع رقميًا، دوس More info ثم Run anyway لو أنت واثق في مصدر الملف.</li>
 <li>خلي البرنامج مفتوح دايمًا أثناء التنزيل من المتصفح أو Telegram. إغلاق النافذة بيخفيه جنب الساعة، والخروج الكامل من أيقونة الساعة بزر يمين ثم Quit.</li>
 </ol>
 
 <h2>ثانيًا: إضافة الإضافة على Chrome (ونفس الطريقة Brave وEdge)</h2>
 <ol>
-<li>فك ضغط ملف <code>sharaf-downloader-extension-chrome-2.51.0.zip</code> في مكان ثابت ما يتحذفش، عشان المتصفح بيقرأ الإضافة من المجلد ده.</li>
+<li>فك ضغط ملف <code>sharaf-downloader-extension-chrome-2.51.7.zip</code> في مكان ثابت ما يتحذفش، عشان المتصفح بيقرأ الإضافة من المجلد ده.</li>
 <li>افتح Chrome واكتب في شريط العنوان <code>chrome://extensions</code> ودوس Enter. في Brave اكتب <code>brave://extensions</code> وفي Edge اكتب <code>edge://extensions</code>.</li>
 <li>فعّل Developer mode من فوق على اليمين.</li>
 <li>دوس Load unpacked واختار مجلد <code>browser-extension</code> اللي طلع من فك الضغط، مش ملف الـzip نفسه.</li>
-<li>هتظهر إضافة Sharaf Downloader برقم إصدار 2.51.0. ثبّتها من أيقونة البازل عشان تبقى قدامك.</li>
+<li>هتظهر إضافة Sharaf Downloader برقم إصدار 2.51.7 (نفس رقم إصدار البرنامج). ثبّتها من أيقونة البازل عشان تبقى قدامك.</li>
 <li>افتح برنامج Sharaf Downloader، وادخل الإعدادات ثم المتصفح (Settings ثم Browser)، وانسخ مفتاح الربط Link key.</li>
 <li>افتح أيقونة الإضافة في المتصفح، الصق مفتاح الربط، ودوس حفظ واختبار الربط (Save and test link) لحد ما تظهر رسالة إنها متصلة بالبرنامج.</li>
 <li>جرّب: افتح أي فيديو في المتصفح وحط الماوس فوقه، هتظهر علامة «ش» الذهبية فوق على الشمال. دوس عليها واختار Audio MP3 للصوت فقط، أو Video واختار الجودة للفيديو صورة وصوت، أو Image لتنزيل صورة الفيديو. على الصور العلامة الواحدة بتنزّل الصورة نفسها.</li>
@@ -61,9 +61,9 @@ img.logo{display:block;margin:auto;width:26mm}
 <ol>
 <li>اتأكد إن البرنامج مفتوح وإن الإضافة مكتوب فيها إنها متصلة، وإنك لصقت مفتاح الربط صح.</li>
 <li>اعمل Reload للإضافة من صفحة الإضافات وحدّث صفحة Telegram أو الموقع، خصوصًا لو الصفحة مفتوحة من زمان.</li>
-<li>في Edge لازم تعمل Reload للإضافة هناك لوحدها، لأن كل متصفح له نسخته. نسخة Firefox موجودة في مجلد <code>browser-extension-firefox</code> وبتتثبت من <code>about:debugging</code> ثم Load Temporary Add-on، وهي بنفس كود 2.51.0 لكنها غير مختبرة حيًا زي Chrome.</li>
+<li>في Edge لازم تعمل Reload للإضافة هناك لوحدها، لأن كل متصفح له نسخته. نسخة Firefox موجودة في مجلد <code>browser-extension-firefox</code> وبتتثبت من <code>about:debugging</code> ثم Load Temporary Add-on. تنبيه مهم: التثبيت ده مؤقت، وFirefox بيحذف الإضافة عند إعادة تشغيل المتصفح، فلازم تحمّلها من جديد بعد كل إعادة تشغيل، لحد ما تتوفر نسخة موقّعة من Mozilla.</li>
 <li>لو تنزيل Telegram فشل، اتأكد إن تسجيل دخول Telegram جوه البرنامج ناجح، وجرّب رابط الرسالة نفسه ملصوق في البرنامج.</li>
 <li>لو الموقع طلب تسجيل دخول، سجّل دخولك في المتصفح الأول وبعدين جرّب العلامة تاني. البرنامج بينزّل بس اللي حسابك يقدر يشوفه، ومش بيكسر حماية أو محتوى مدفوع.</li>
 </ol>
-<p class="foot">Sharaf Downloader — الإضافة 2.51.0</p>
+<p class="foot">Sharaf Downloader — الإصدار 2.51.7</p>
 </body></html>

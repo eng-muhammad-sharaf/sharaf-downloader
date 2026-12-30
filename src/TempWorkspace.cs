@@ -94,8 +94,14 @@ namespace SharafDownloader
             return !Directory.Exists(dir);
         }
 
-        private static void MoveTree(string src, string dst)
+        // Returns true only when every file was moved (or safely
+        // superseded by a larger copy already at the target). On a
+        // partial move the source tree is left exactly as it is so
+        // the caller must not delete it: the remaining partials are
+        // the only copy of those bytes and a later start retries.
+        private static bool MoveTree(string src, string dst)
         {
+            bool complete = true;
             Directory.CreateDirectory(dst);
             foreach (string f in Directory.GetFiles(src))
             {
@@ -114,13 +120,34 @@ namespace SharafDownloader
                     }
                     else File.Move(f, target);
                 }
-                catch { try { File.Copy(f, target, true); File.Delete(f); } catch { } }
+                catch
+                {
+                    try { File.Copy(f, target, true); File.Delete(f); }
+                    catch { complete = false; }
+                }
             }
             foreach (string d in Directory.GetDirectories(src))
             {
-                MoveTree(d, Path.Combine(dst, Path.GetFileName(d)));
+                if (!MoveTree(d, Path.Combine(dst, Path.GetFileName(d))))
+                    complete = false;
             }
-            try { Directory.Delete(src, false); } catch { }
+            if (complete)
+            {
+                try { Directory.Delete(src, false); }
+                catch { complete = Directory.Exists(src)
+                    && Directory.GetFiles(src, "*", SearchOption.AllDirectories).Length == 0; }
+            }
+            return complete;
+        }
+
+        private static bool TreeHasFiles(string dir)
+        {
+            try
+            {
+                return Directory.Exists(dir)
+                    && Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Length > 0;
+            }
+            catch { return true; }
         }
 
         // Point item.TempDirectory at the LocalAppData part folder,
@@ -136,8 +163,10 @@ namespace SharafDownloader
                                   StringComparison.OrdinalIgnoreCase)
                 && IsSharafTempName(legacy) && Directory.Exists(legacy))
             {
-                try { MoveTree(legacy, target); } catch { }
-                DeleteDir(legacy);
+                bool moved = false;
+                try { moved = MoveTree(legacy, target); } catch { }
+                if (moved && !TreeHasFiles(legacy)) DeleteDir(legacy);
+                else Log("legacy-part-kept partial-move " + legacy);
             }
             item.TempDirectory = target;
             return target;
@@ -153,8 +182,10 @@ namespace SharafDownloader
                 legacy = Path.Combine(item.SaveDirectory, ".sharaf-media-" + SafeId(item.Id));
             if (legacy != null && Directory.Exists(legacy))
             {
-                try { MoveTree(legacy, target); } catch { }
-                DeleteDir(legacy);
+                bool moved = false;
+                try { moved = MoveTree(legacy, target); } catch { }
+                if (moved && !TreeHasFiles(legacy)) DeleteDir(legacy);
+                else Log("legacy-media-kept partial-move " + legacy);
             }
             return target;
         }

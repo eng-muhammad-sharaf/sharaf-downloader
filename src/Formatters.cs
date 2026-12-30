@@ -275,7 +275,12 @@ namespace SharafDownloader
         {
             if (string.IsNullOrEmpty(text)) return text;
             string t = Regex.Replace(text, @"(?i)([?&](?:token|access_token|auth|key|api_key|signature|sig|password|cookie|session)=)[^&\s""']+", "$1***");
-            t = Regex.Replace(t, @"(?i)(Authorization|Cookie)\s*:\s*[^\r\n]+", "$1: ***");
+            t = Regex.Replace(t, @"(?i)(Authorization|Cookie|X-Sharaf-Token)\s*[:=]\s*[^\r\n]+", "$1: ***");
+            // DPAPI blobs and bare 64-hex tokens (the bridge pairing
+            // key shape) must never reach a log or an error dialog.
+            t = Regex.Replace(t, @"(?i)dpapi2?:[A-Za-z0-9+/=]+", "dpapi:***");
+            t = Regex.Replace(t, @"\b[0-9a-fA-F]{64}\b", "***");
+            t = Regex.Replace(t, @"(?i)(ProtectedCookies|ProtectedBridgeToken)\s*[:=]\s*\S+", "$1=***");
             return t;
         }
 

@@ -2,7 +2,11 @@
 ; Build with NSIS 3.x: makensis setup.nsi  (program/ must contain the full tools incl. ffmpeg/ffprobe from the Release assets)
 Unicode True
 Name "Sharaf Downloader"
-OutFile "SharafDownloader-Setup-2.51.6-win11-light.exe"
+OutFile "SharafDownloader-Setup-2.51.7-win11-light.exe"
+VIProductVersion "2.51.7.0"
+VIAddVersionKey "ProductName" "Sharaf Downloader"
+VIAddVersionKey "FileVersion" "2.51.7.0"
+VIAddVersionKey "ProductVersion" "2.51.7"
 InstallDir "$LOCALAPPDATA\Programs\Sharaf Downloader"
 RequestExecutionLevel user
 SetCompressor lzma
@@ -12,6 +16,19 @@ Icon "../program/assets/sharaf-downloader.ico"
 UninstallIcon "../program/assets/sharaf-downloader.ico"
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+; --- Compile-time checks: refuse to build an installer missing essentials ---
+!if /FileExists "..\program\SharafDownloader.exe"
+!else
+  !error "program\SharafDownloader.exe is missing - build/populate program\ before makensis"
+!endif
+!if /FileExists "..\program\assets\sharaf-downloader.ico"
+!else
+  !error "program\assets\sharaf-downloader.ico is missing"
+!endif
+; Deferred (needs a Windows/NSIS test pass before enabling): remembering a
+; previous custom install dir, CPU-arch check, code signing (no certificate
+; purchase). The running-app check below warns and lets the user retry; it
+; never force-kills the program.
 Var LightMode
 Var ThemeBg
 Var ThemeText
@@ -136,18 +153,84 @@ Function un.onInit
   Call un.DetectTheme
 FunctionEnd
 
+; --- Warn (retry/cancel) if the installed exe is locked by a running copy ---
+; Opening the exe for append fails while Windows runs it. This never kills
+; the program; the user closes it from the tray (Quit) and retries.
+!macro CHECK_NOT_RUNNING PREFIX
+Function ${PREFIX}CheckAppNotRunning
+  ${If} ${FileExists} "$INSTDIR\SharafDownloader.exe"
+    retry_check:
+      ClearErrors
+      FileOpen $0 "$INSTDIR\SharafDownloader.exe" a
+      ${If} ${Errors}
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Sharaf Downloader appears to be running (or its exe is locked). Close it fully from the tray icon (right-click, Quit), then choose Retry. Choose Cancel to abort." IDRETRY retry_check
+        Abort
+      ${Else}
+        FileClose $0
+      ${EndIf}
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro CHECK_NOT_RUNNING ""
+!insertmacro CHECK_NOT_RUNNING "un."
+
+; Refuse a non-empty folder that is not already a Sharaf Downloader install,
+; so install/uninstall can never take over an unrelated user folder.
+; Allowed: new/empty folder, folder with our ownership marker, or a legacy
+; install (exe present, from before the marker existed).
+Function .onVerifyInstDir
+  ${If} ${FileExists} "$INSTDIR\.sharaf-downloader-install"
+    Return
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\SharafDownloader.exe"
+    Return
+  ${EndIf}
+  FindFirst $0 $1 "$INSTDIR\*.*"
+  verify_loop:
+    StrCmp $1 "" verify_done
+    StrCmp $1 "." verify_next
+    StrCmp $1 ".." verify_next
+    FindClose $0
+    Abort
+  verify_next:
+    FindNext $0 $1
+    Goto verify_loop
+  verify_done:
+  FindClose $0
+FunctionEnd
+
 Section "Install"
+  Call CheckAppNotRunning
   SetOutPath "$INSTDIR"
   File /r "..\program\*.*"
+  ; Ownership marker: the uninstaller deletes this folder only if it is here.
+  FileOpen $0 "$INSTDIR\.sharaf-downloader-install" w
+  FileWrite $0 "Sharaf Downloader install folder. The uninstaller only deletes a folder containing this marker.$\r$\n"
+  FileClose $0
   CreateShortcut "$DESKTOP\Sharaf Downloader.lnk" "$INSTDIR\SharafDownloader.exe" "" "$INSTDIR\assets\sharaf-downloader.ico"
   CreateDirectory "$SMPROGRAMS\Sharaf Downloader"
   CreateShortcut "$SMPROGRAMS\Sharaf Downloader\Sharaf Downloader.lnk" "$INSTDIR\SharafDownloader.exe" "" "$INSTDIR\assets\sharaf-downloader.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SharafDownloader" "DisplayName" "Sharaf Downloader"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SharafDownloader" "UninstallString" "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SharafDownloader" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SharafDownloader" "DisplayVersion" "2.51.7"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SharafDownloader" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SharafDownloader" "DisplayIcon" "$INSTDIR\assets\sharaf-downloader.ico"
 SectionEnd
 Section "Uninstall"
+  ; Safety first, before touching shortcuts/registry: only ever delete a
+  ; folder that carries our ownership marker (never a user-chosen folder
+  ; that merely happens to be $INSTDIR).
+  StrCmp $INSTDIR "" uninstall_refuse
+  ${IfNot} ${FileExists} "$INSTDIR\.sharaf-downloader-install"
+    Goto uninstall_refuse
+  ${EndIf}
+  Goto uninstall_ok
+  uninstall_refuse:
+    MessageBox MB_OK|MB_ICONSTOP "Refusing to delete $INSTDIR: it does not contain the Sharaf Downloader install marker, so it may not be the install folder. Nothing was deleted. Remove the program folder manually if you are sure."
+    Abort
+  uninstall_ok:
+  Call un.CheckAppNotRunning
   Delete "$DESKTOP\Sharaf Downloader.lnk"
   Delete "$SMPROGRAMS\Sharaf Downloader\Sharaf Downloader.lnk"
   RMDir "$SMPROGRAMS\Sharaf Downloader"

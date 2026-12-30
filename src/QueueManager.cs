@@ -618,6 +618,8 @@ namespace SharafDownloader
                     item.ErrorMessage = outcome.ErrorMessage ?? Loc.T("فشل التنزيل", "Download failed");
                     item.StatusMessage = item.ErrorMessage;
                 }
+                if (item.RequestOptions != null)
+                    item.RequestOptions.ProtectedCookies = null;
                 item.LastUpdatedAt = DateTime.Now;
                 SaveImmediateLocked();
                 snap = item.CloneSnapshot();
@@ -640,6 +642,8 @@ namespace SharafDownloader
                 if (item == null) return;
                 item.Status = DownloadStatus.Failed;
                 item.ErrorMessage = error; item.StatusMessage = error;
+                if (item.RequestOptions != null)
+                    item.RequestOptions.ProtectedCookies = null;
                 item.LastUpdatedAt = DateTime.Now;
                 SaveImmediateLocked();
                 snap = item.CloneSnapshot();
@@ -839,6 +843,8 @@ namespace SharafDownloader
             ActiveDownloadHandle runHandle = handle;
             runHandle.WorkerTask = Task.Run(delegate
             {
+                try
+                {
                 DateTime runStarted = DateTime.UtcNow;
                 YtDlpEngine.CookieBrowser = _state.Settings.CookieBrowser;
                 YtDlpEngine.CookiesFilePath = _state.Settings.CookiesFilePath;
@@ -998,6 +1004,17 @@ namespace SharafDownloader
                         failedSnap = runItem.CloneSnapshot();
                     }
 
+                    // Finished (success/failure/cancel): session
+                    // cookies have served their purpose and must not
+                    // stay in state.json/backups. Pause keeps them:
+                    // resume/retry of this same item may need them.
+                    // A later manual retry falls back to the browser
+                    // cookie source; a fresh extension click exports
+                    // fresh cookies again.
+                    if (!outcome.AlreadyHandled && !outcome.WasPaused
+                        && runItem.RequestOptions != null)
+                        runItem.RequestOptions.ProtectedCookies = null;
+
                     runItem.LastUpdatedAt = DateTime.Now;
                     SaveImmediateLocked();
                 }
@@ -1036,6 +1053,45 @@ namespace SharafDownloader
                 if (postActionQueue != null && postActionToTrigger != PostQueueAction.None && QueuePostActionRequested != null)
                 {
                     try { QueuePostActionRequested(postActionQueue, postActionToTrigger); } catch { }
+                }
+                }
+                catch (Exception ex)
+                {
+                    // A worker exception must never leak its
+                    // concurrency slot or leave the item spinning:
+                    // release _active and fail the item visibly.
+                    lock (_lock)
+                    {
+                        ActiveDownloadHandle current;
+                        if (_active.TryGetValue(id, out current) && current == runHandle)
+                            _active.Remove(id);
+                        if (FindItemLocked(id) == runItem
+                            && runItem.Status != DownloadStatus.Completed
+                            && runItem.Status != DownloadStatus.Paused
+                            && runItem.Status != DownloadStatus.Cancelled)
+                        {
+                            runItem.Status = DownloadStatus.Failed;
+                            runItem.ErrorMessage = Formatters.RedactSecrets(ex.Message);
+                            runItem.StatusMessage = runItem.ErrorMessage;
+                            runItem.SpeedBytesPerSecond = 0;
+                            runItem.EtaSeconds = -1;
+                            if (runItem.RequestOptions != null)
+                                runItem.RequestOptions.ProtectedCookies = null;
+                        }
+                        runItem.LastUpdatedAt = DateTime.Now;
+                        SaveImmediateLocked();
+                    }
+                    RaiseStateChanged();
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        ActiveDownloadHandle current;
+                        if (_active.TryGetValue(id, out current) && current == runHandle)
+                            _active.Remove(id);
+                    }
+                    TryStartNextQueued();
                 }
             });
 
@@ -1221,6 +1277,7 @@ namespace SharafDownloader
         public void DeleteAllListOnly()
         {
             List<ActiveDownloadHandle> handles = new List<ActiveDownloadHandle>();
+            List<DownloadItem> items = new List<DownloadItem>();
             lock (_lock)
             {
                 foreach (KeyValuePair<string, ActiveDownloadHandle> kv in _active)
@@ -1229,14 +1286,25 @@ namespace SharafDownloader
                     kv.Value.StopKind = "cancel";
                     handles.Add(kv.Value);
                 }
-                foreach (DownloadItem x in _state.Items) TempWorkspace.CleanupAll(x);
+                items.AddRange(_state.Items);
                 _state.Items.Clear();
                 SaveImmediateLocked();
             }
+            // Cancel first and give workers a bounded moment to exit
+            // (their process trees are killed synchronously) BEFORE
+            // deleting temp folders they may still be writing to.
             foreach (ActiveDownloadHandle h in handles)
             {
                 try { h.CancelCts.Cancel(); } catch { }
             }
+            List<Task> tasks = new List<Task>();
+            foreach (ActiveDownloadHandle h in handles)
+                if (h.WorkerTask != null) tasks.Add(h.WorkerTask);
+            if (tasks.Count > 0)
+            {
+                try { Task.WaitAll(tasks.ToArray(), 3000); } catch { }
+            }
+            foreach (DownloadItem x in items) TempWorkspace.CleanupAll(x);
             RaiseStateChanged();
         }
 

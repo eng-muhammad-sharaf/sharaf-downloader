@@ -73,6 +73,58 @@ namespace SharafDownloader
         private readonly Dictionary<string, UploadSession> _uploads = new Dictionary<string, UploadSession>();
         private readonly object _uploadLock = new object();
 
+        // Browser-upload bounds: a generous total cap (Telegram
+        // captures are far below this), a free-disk reserve kept
+        // after the upload, and a rotated debug log.
+        private const long MaxUploadTotalBytes = 8L * 1024 * 1024 * 1024;
+        private const long DiskReserveBytes = 64L * 1024 * 1024;
+        private const long DebugLogMaxBytes = 1024 * 1024;
+        private static readonly object DebugLogLock = new object();
+
+        private static bool HasFreeSpace(string path, long neededBytes)
+        {
+            try
+            {
+                string root = Path.GetPathRoot(Path.GetFullPath(path));
+                if (string.IsNullOrEmpty(root)) return true;
+                DriveInfo drive = new DriveInfo(root);
+                if (!drive.IsReady) return true;
+                return drive.AvailableFreeSpace >= neededBytes + DiskReserveBytes;
+            }
+            catch { return true; }
+        }
+
+        private static void WriteDebugLog(string message)
+        {
+            try
+            {
+                lock (DebugLogLock)
+                {
+                    string dir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "SharafDownloader");
+                    Directory.CreateDirectory(dir);
+                    string path = Path.Combine(dir, "extension-debug.log");
+                    try
+                    {
+                        if (File.Exists(path) && new FileInfo(path).Length > DebugLogMaxBytes)
+                        {
+                            string bak = path + ".1";
+                            if (File.Exists(bak)) File.Delete(bak);
+                            File.Move(path, bak);
+                        }
+                    }
+                    catch { }
+                    string line = message ?? "";
+                    if (line.Length > 2000) line = line.Substring(0, 2000);
+                    File.AppendAllText(path,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " "
+                        + Formatters.RedactSecrets(line) + "\r\n");
+                }
+            }
+            catch { }
+        }
+
         public int Port { get { return _port; } }
         public bool IsRunning { get; private set; }
         public string LastError { get; private set; }
@@ -222,7 +274,8 @@ namespace SharafDownloader
                     if (method == "GET" && path == "/api/v1/status")
                     {
                         string resp = string.Format(
-                            "{{\"ok\":true,\"app\":\"Sharaf Downloader\",\"version\":\"2.1\",\"lang\":\"{0}\",\"active\":{1},\"autoStart\":{2}}}",
+                            "{{\"ok\":true,\"app\":\"Sharaf Downloader\",\"version\":\"{0}\",\"lang\":\"{1}\",\"active\":{2},\"autoStart\":{3}}}",
+                            AppInfo.Version,
                             settings.Language == "en" ? "en" : "ar",
                             _queue.ActiveCount,
                             settings.ExtensionAutoStartDownloads ? "true" : "false");
@@ -346,18 +399,7 @@ namespace SharafDownloader
                         {
                             BridgeUploadRequest dbg = ParseUploadRequest(ReadExactBytes(stream, dbgLen));
                             if (dbg != null && !string.IsNullOrEmpty(dbg.error))
-                            {
-                                try
-                                {
-                                    string dbgDir = Path.Combine(
-                                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                        "SharafDownloader");
-                                    Directory.CreateDirectory(dbgDir);
-                                    File.AppendAllText(Path.Combine(dbgDir, "extension-debug.log"),
-                                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + dbg.error + "\r\n");
-                                }
-                                catch { }
-                            }
+                                WriteDebugLog(dbg.error);
                         }
                         SendJson(stream, "200 OK", "{\"ok\":true}", allowedCorsOrigin);
                         return;
@@ -449,6 +491,16 @@ namespace SharafDownloader
                         string impUrl = Formatters.IsValidHttpUrl(imp.url, out impUri) ? impUri.AbsoluteUri : "https://web.telegram.org/";
                         if (path == "/api/v1/telegram-import-start")
                         {
+                            if (imp.totalBytes > MaxUploadTotalBytes)
+                            {
+                                SendJson(stream, "413 Payload Too Large", "{\"ok\":false,\"error\":\"upload_too_large\"}", allowedCorsOrigin);
+                                return;
+                            }
+                            if (imp.totalBytes > 0 && !HasFreeSpace(impDir, imp.totalBytes))
+                            {
+                                SendJson(stream, "507 Insufficient Storage", "{\"ok\":false,\"error\":\"insufficient_disk\"}", allowedCorsOrigin);
+                                return;
+                            }
                             DownloadItem started = !string.IsNullOrWhiteSpace(imp.itemId)
                                 ? _queue.AttachBrowserUpload(imp.itemId, impUrl, impDir, impFn, impMt,
                                     string.IsNullOrEmpty(imp.quality) ? "best" : imp.quality, imp.totalBytes)
@@ -535,11 +587,24 @@ namespace SharafDownloader
                         {
                             Uri upUri;
                             string upUrl = Formatters.IsValidHttpUrl(up.url, out upUri) ? upUri.AbsoluteUri : "https://web.telegram.org/";
-                            string mt = up.mediaType == "audio" ? "audio" : up.mediaType == "image" ? "image" : "video";
+                            string mt = up.mediaType == "audio" ? "audio" : up.mediaType == "image" ? "image" : up.mediaType == "file" ? "file" : "video";
                             string fn = Formatters.SanitizeFileName(string.IsNullOrWhiteSpace(up.fileName)
                                 ? (mt == "audio" ? "telegram-audio.mp3" : "telegram-video.mp4") : up.fileName);
-                            if (string.IsNullOrEmpty(Path.GetExtension(fn))) fn += mt == "audio" ? ".mp3" : ".mp4";
+                            if (string.IsNullOrEmpty(Path.GetExtension(fn))) fn += mt == "audio" ? ".mp3" : mt == "file" ? ".bin" : ".mp4";
                             string dir = Formatters.ResolveSaveDirectory(settings.DefaultSaveDirectory, fn, settings.UseCategorySubfolders);
+                            if (up.totalBytes > MaxUploadTotalBytes)
+                            {
+                                SendJson(stream, "413 Payload Too Large", "{\"ok\":false,\"error\":\"upload_too_large\"}", allowedCorsOrigin);
+                                return;
+                            }
+                            string tempDir = Path.Combine(Path.GetTempPath(), "SharafDownloaderUploads");
+                            Directory.CreateDirectory(tempDir);
+                            if (up.totalBytes > 0
+                                && (!HasFreeSpace(tempDir, up.totalBytes) || !HasFreeSpace(dir, up.totalBytes)))
+                            {
+                                SendJson(stream, "507 Insufficient Storage", "{\"ok\":false,\"error\":\"insufficient_disk\"}", allowedCorsOrigin);
+                                return;
+                            }
                             DownloadItem addedUp = !string.IsNullOrWhiteSpace(up.itemId)
                                 ? _queue.AttachBrowserUpload(up.itemId, upUrl, dir, fn, mt,
                                     string.IsNullOrEmpty(up.quality) ? "best" : up.quality, up.totalBytes, up.trimSeconds)
@@ -550,8 +615,6 @@ namespace SharafDownloader
                                 SendJson(stream, "404 Not Found", "{\"ok\":false,\"error\":\"item_not_found\"}", allowedCorsOrigin);
                                 return;
                             }
-                            string tempDir = Path.Combine(Path.GetTempPath(), "SharafDownloaderUploads");
-                            Directory.CreateDirectory(tempDir);
                             string tempPath = Path.Combine(tempDir, Guid.NewGuid().ToString("N") + ".part");
                             File.WriteAllBytes(tempPath, new byte[0]);
                             lock (_uploadLock)
@@ -606,7 +669,10 @@ namespace SharafDownloader
                             byte[] chunk;
                             try { chunk = Convert.FromBase64String(up.data); }
                             catch { SendJson(stream, "400 Bad Request", "{\"ok\":false,\"error\":\"bad_base64\"}", allowedCorsOrigin); return; }
-                            long receivedNow;
+                            long receivedNow = 0;
+                            string chunkError = null;
+                            string chunkStatus = "400 Bad Request";
+                            bool abortSession = false;
                             lock (_uploadLock)
                             {
                                 // Idempotent retry: a chunk whose response
@@ -618,8 +684,28 @@ namespace SharafDownloader
                                 }
                                 else if (up.index > sess.NextIndex)
                                 {
-                                    SendJson(stream, "400 Bad Request", "{\"ok\":false,\"error\":\"bad_chunk\"}", allowedCorsOrigin);
-                                    return;
+                                    chunkError = "bad_chunk";
+                                }
+                                else if (sess.Total > 0 && sess.Received + chunk.Length > sess.Total)
+                                {
+                                    // Received must never exceed the
+                                    // declared total; reject the chunk
+                                    // without writing any of it.
+                                    chunkError = "chunk_exceeds_total";
+                                }
+                                else if (sess.Received + chunk.Length > MaxUploadTotalBytes)
+                                {
+                                    chunkError = "upload_too_large";
+                                    chunkStatus = "413 Payload Too Large";
+                                    abortSession = true;
+                                    _uploads.Remove(up.uploadId);
+                                }
+                                else if (!HasFreeSpace(Path.GetDirectoryName(sess.TempPath), chunk.Length))
+                                {
+                                    chunkError = "insufficient_disk";
+                                    chunkStatus = "507 Insufficient Storage";
+                                    abortSession = true;
+                                    _uploads.Remove(up.uploadId);
                                 }
                                 else
                                 {
@@ -629,13 +715,26 @@ namespace SharafDownloader
                                     receivedNow = sess.Received;
                                 }
                             }
+                            if (chunkError != null)
+                            {
+                                if (abortSession)
+                                {
+                                    try { File.Delete(sess.TempPath); } catch { }
+                                    _queue.FailBrowserUpload(sess.ItemId, chunkError == "insufficient_disk"
+                                        ? Loc.T("لا توجد مساحة قرص كافية لاستكمال الاستلام.", "Not enough disk space to continue receiving.")
+                                        : Loc.T("تجاوز الملف المستلم الحد الأقصى المسموح.", "Received file exceeded the maximum allowed size."));
+                                }
+                                SendJson(stream, chunkStatus,
+                                    "{\"ok\":false,\"error\":\"" + chunkError + "\"}", allowedCorsOrigin);
+                                return;
+                            }
                             _queue.UpdateBrowserUploadProgress(sess.ItemId, receivedNow, sess.Total);
                             SendJson(stream, "200 OK", "{\"ok\":true,\"received\":" + receivedNow + "}", allowedCorsOrigin);
                             return;
                         }
                         // upload-finish
                         lock (_uploadLock) { _uploads.Remove(up.uploadId); }
-                        if (sess.Received <= 0 || (sess.Total > 0 && sess.Received < sess.Total))
+                        if (sess.Received <= 0 || (sess.Total > 0 && sess.Received != sess.Total))
                         {
                             try { File.Delete(sess.TempPath); } catch { }
                             _queue.FailBrowserUpload(sess.ItemId, Loc.T("وصل ملف ناقص من المتصفح.", "Incomplete file received from the browser."));
@@ -653,8 +752,9 @@ namespace SharafDownloader
                     SendJson(stream, "404 Not Found", "{\"ok\":false,\"error\":\"not_found\"}", allowedCorsOrigin);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                WriteDebugLog("bridge-error " + ex.GetType().Name + ": " + ex.Message);
             }
         }
 

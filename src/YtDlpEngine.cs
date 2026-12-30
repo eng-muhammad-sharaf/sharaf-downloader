@@ -438,6 +438,9 @@ namespace SharafDownloader
             string ext = Path.GetExtension(path ?? "").ToLowerInvariant();
             string[] v = { ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".wmv", ".m4v", ".ts", ".mpg", ".mpeg", ".3gp" };
             string[] a = { ".mp3", ".m4a", ".opus", ".ogg", ".wav", ".flac", ".aac", ".wma" };
+            // An exact file (e.g. WhatsApp document) stays as-is,
+            // even when its extension is an audio/video one.
+            if (item != null && item.MediaType == "file") return null;
             bool isV = false, isA = false;
             foreach (string e in v) if (ext == e) isV = true;
             foreach (string e in a) if (ext == e) isA = true;
@@ -1405,6 +1408,12 @@ namespace SharafDownloader
             proc.StartInfo.WorkingDirectory = folder;
             try { proc.StartInfo.EnvironmentVariables["PATH"] = ToolsManager.ToolsDir + ";" + Environment.GetEnvironmentVariable("PATH"); } catch { }
             string lastError = null;
+            // Snapshot a pre-existing expected output so a stale file
+            // from an earlier run can never pose as this run's result.
+            bool expectedExisted = !string.IsNullOrEmpty(expectedPath) && File.Exists(expectedPath);
+            long expectedOldLength = expectedExisted ? new FileInfo(expectedPath).Length : -1;
+            DateTime expectedOldWriteUtc = expectedExisted
+                ? new FileInfo(expectedPath).LastWriteTimeUtc : DateTime.MinValue;
             try { proc.Start(); } catch (Exception ex) { outcome.ErrorMessage = ex.Message; return outcome; }
             IntPtr job = MakeKillJob(proc);
             CancellationTokenRegistration pr = pauseToken.Register(delegate { KillTree(proc, job); });
@@ -1414,6 +1423,8 @@ namespace SharafDownloader
             })); err.IsBackground = true; err.Start();
             try { string l; while ((l = proc.StandardOutput.ReadLine()) != null) { if (l.Contains("ERROR")) lastError = l.Trim(); } } catch { }
             try { proc.WaitForExit(); } catch { }
+            int exitCode;
+            try { exitCode = proc.ExitCode; } catch { exitCode = -1; }
             try { pr.Dispose(); cr.Dispose(); if (job != IntPtr.Zero) CloseHandle(job); } catch { }
             if (cancelToken.IsCancellationRequested)
             {
@@ -1422,11 +1433,35 @@ namespace SharafDownloader
                 return outcome;
             }
             if (pauseToken.IsCancellationRequested) { outcome.WasPaused = true; return outcome; }
+            if (exitCode != 0 && !string.IsNullOrEmpty(expectedPath))
+            {
+                // Single deterministic output (ffmpeg/streamlink):
+                // a non-zero exit means that file may be partial or
+                // truncated even though it exists; never deliver it
+                // as a completed download. The gallery-dl path (no
+                // expectedPath) is different: it can exit non-zero
+                // for one item of many while the exact requested
+                // file is complete, so there the fresh-file rule
+                // plus the ffprobe normalization below decide, and
+                // a truncated file fails that probe instead.
+                outcome.ErrorMessage = lastError ?? Loc.T(
+                    "فشلت أداة التنزيل المساعدة (رمز الخروج " + exitCode + ").",
+                    "Helper download tool failed (exit code " + exitCode + ").");
+                if (!string.IsNullOrEmpty(moveToFolder)) CleanupStaging(folder);
+                return outcome;
+            }
             // Only a file this run produced counts as success.
             FileInfo best = null;
-            if (!string.IsNullOrEmpty(expectedPath) && File.Exists(expectedPath)
-                && new FileInfo(expectedPath).Length > 0)
-                best = new FileInfo(expectedPath);
+            if (!string.IsNullOrEmpty(expectedPath) && File.Exists(expectedPath))
+            {
+                FileInfo expected = new FileInfo(expectedPath);
+                bool fresh = expected.Length > 0
+                    && expected.LastWriteTimeUtc >= runStartUtc.AddSeconds(-2)
+                    && (!expectedExisted
+                        || expected.Length != expectedOldLength
+                        || expected.LastWriteTimeUtc != expectedOldWriteUtc);
+                if (fresh) best = expected;
+            }
             try {
                 foreach (string f in best != null ? new string[0] : Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
                 {
@@ -1480,7 +1515,9 @@ namespace SharafDownloader
                 item.StatusMessage = Loc.T("اكتمل التنزيل", "Download completed");
                 return outcome;
             }
-            outcome.ErrorMessage = lastError ?? Loc.T("فشل التنزيل.", "Download failed.");
+            outcome.ErrorMessage = lastError ?? Loc.T(
+                "فشل التنزيل." + (exitCode != 0 ? " (رمز الخروج " + exitCode + ")" : ""),
+                "Download failed." + (exitCode != 0 ? " (exit code " + exitCode + ")" : ""));
             if (!string.IsNullOrEmpty(moveToFolder)) CleanupStaging(folder);
             return outcome;
         }

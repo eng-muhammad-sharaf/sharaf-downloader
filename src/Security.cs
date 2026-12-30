@@ -57,6 +57,53 @@ namespace SharafDownloader
             }
         }
 
+        // Like Unprotect, but distinguishes "nothing stored" (true,
+        // plain == "") from "a value is stored but DPAPI could not
+        // decrypt it" (false). Callers that would otherwise rotate
+        // or overwrite the stored secret on an empty result must use
+        // this: a transient DPAPI failure (profile/keyring hiccup)
+        // must never silently replace the bridge pairing token and
+        // break the already-paired extension.
+        public static bool TryUnprotect(string protectedText, out string plain)
+        {
+            plain = "";
+            if (string.IsNullOrEmpty(protectedText)) return true;
+            if (!protectedText.StartsWith("dpapi2:", StringComparison.Ordinal)
+                && !protectedText.StartsWith("dpapi:", StringComparison.Ordinal))
+                return false;
+            plain = Unprotect(protectedText);
+            return plain.Length > 0;
+        }
+
+        // Append-only security event log (no secret values ever).
+        // Used when a DPAPI failure is handled by keeping the old
+        // stored secret instead of rotating it, so the failure is
+        // visible instead of silent.
+        public static void LogSecurityEvent(string message)
+        {
+            try
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SharafDownloader");
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, "security.log");
+                try
+                {
+                    if (File.Exists(path) && new FileInfo(path).Length > 262144)
+                    {
+                        string bak = path + ".1";
+                        if (File.Exists(bak)) File.Delete(bak);
+                        File.Move(path, bak);
+                    }
+                }
+                catch { }
+                File.AppendAllText(path,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + (message ?? "") + "\r\n");
+            }
+            catch { }
+        }
+
         public static string GenerateRandomTokenHex(int byteLength)
         {
             byte[] data = new byte[Math.Max(16, byteLength)];
@@ -80,21 +127,6 @@ namespace SharafDownloader
             for (int i = 0; i < ba.Length; i++)
                 diff |= (ba[i] ^ bb[i]);
             return diff == 0;
-        }
-
-        public static bool IsSensitiveHeaderName(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name)) return false;
-            string n = name.Trim().ToLowerInvariant();
-            return n == "authorization" ||
-                   n == "proxy-authorization" ||
-                   n == "cookie" ||
-                   n == "x-api-key" ||
-                   n == "x-auth-token" ||
-                   n.Contains("token") ||
-                   n.Contains("secret") ||
-                   n.Contains("password") ||
-                   n.Contains("key");
         }
 
         public static string ComputeFileSha256(string filePath)

@@ -38,7 +38,9 @@ namespace SharafDownloader
         private CheckBox _subtitlesCheck;
         private CheckBox _thumbMetaCheck;
         private TextBox _bridgePortBox;
-        private TextBox _bridgeTokenBox;
+        private PasswordBox _bridgeTokenBox;
+        private TextBox _bridgeTokenPlainBox;
+        private CheckBox _showTokenCheck;
         private CheckBox _extensionAutoStartCheck;
         private CheckBox _watchFolderCheck;
         private bool _tokenRegenerated;
@@ -347,25 +349,52 @@ namespace SharafDownloader
             tg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             tg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _bridgeTokenBox = UiTheme.CreateTextBox(true);
-            _bridgeTokenBox.IsReadOnly = true;
-            _bridgeTokenBox.Text = SecretStore.Unprotect(s.ProtectedBridgeToken);
+            tg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // Pairing key masked by default (PasswordBox), with an
+            // explicit Show toggle; copy/regenerate/save always use
+            // whichever field is currently visible.
+            _bridgeTokenBox = UiTheme.CreatePasswordBox();
+            _bridgeTokenBox.Password = SecretStore.Unprotect(s.ProtectedBridgeToken);
             Grid.SetColumn(_bridgeTokenBox, 0);
             tg.Children.Add(_bridgeTokenBox);
+            _bridgeTokenPlainBox = UiTheme.CreateTextBox(true);
+            _bridgeTokenPlainBox.IsReadOnly = true;
+            _bridgeTokenPlainBox.Visibility = Visibility.Collapsed;
+            Grid.SetColumn(_bridgeTokenPlainBox, 0);
+            tg.Children.Add(_bridgeTokenPlainBox);
+            _showTokenCheck = UiTheme.CreateCheckBox(Loc.T("إظهار", "Show"), false);
+            _showTokenCheck.Margin = new Thickness(8, 0, 0, 0);
+            _showTokenCheck.VerticalAlignment = VerticalAlignment.Center;
+            _showTokenCheck.Checked += delegate
+            {
+                _bridgeTokenPlainBox.Text = _bridgeTokenBox.Password ?? "";
+                _bridgeTokenBox.Visibility = Visibility.Collapsed;
+                _bridgeTokenPlainBox.Visibility = Visibility.Visible;
+            };
+            _showTokenCheck.Unchecked += delegate
+            {
+                _bridgeTokenBox.Password = _bridgeTokenPlainBox.Text ?? "";
+                _bridgeTokenPlainBox.Visibility = Visibility.Collapsed;
+                _bridgeTokenBox.Visibility = Visibility.Visible;
+            };
+            Grid.SetColumn(_showTokenCheck, 1);
+            tg.Children.Add(_showTokenCheck);
             Button copyTokenBtn = UiTheme.CreateButton(Loc.T("نسخ", "Copy"), false, delegate
             {
-                try { Clipboard.SetText(_bridgeTokenBox.Text ?? ""); } catch { }
+                try { Clipboard.SetText(BridgeTokenText()); } catch { }
             });
             copyTokenBtn.Margin = new Thickness(8, 0, 0, 0);
-            Grid.SetColumn(copyTokenBtn, 1);
+            Grid.SetColumn(copyTokenBtn, 2);
             tg.Children.Add(copyTokenBtn);
             Button regenBtn = UiTheme.CreateButton(Loc.T("مفتاح جديد", "New key"), false, delegate
             {
-                _bridgeTokenBox.Text = SecretStore.GenerateRandomTokenHex(32);
+                string fresh = SecretStore.GenerateRandomTokenHex(32);
+                _bridgeTokenBox.Password = fresh;
+                _bridgeTokenPlainBox.Text = fresh;
                 _tokenRegenerated = true;
             });
             regenBtn.Margin = new Thickness(8, 0, 0, 0);
-            Grid.SetColumn(regenBtn, 2);
+            Grid.SetColumn(regenBtn, 3);
             tg.Children.Add(regenBtn);
             t4.Children.Add(tg);
 
@@ -386,6 +415,13 @@ namespace SharafDownloader
             root.Children.Add(tabs);
             Content = UiTheme.WrapWithFluentTitleBar(this, root);
             KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Escape) Close(); };
+        }
+
+        private string BridgeTokenText()
+        {
+            if (_showTokenCheck != null && _showTokenCheck.IsChecked == true)
+                return _bridgeTokenPlainBox.Text ?? "";
+            return _bridgeTokenBox.Password ?? "";
         }
 
         private TextBlock MakeLabel(string text)
@@ -531,8 +567,8 @@ namespace SharafDownloader
             updated.DisableThumbnailMetadata = _thumbMetaCheck.IsChecked != true;
             updated.BrowserBridgePort = bridgePort;
             updated.ExtensionAutoStartDownloads = _extensionAutoStartCheck.IsChecked == true;
-            if (_tokenRegenerated && !string.IsNullOrWhiteSpace(_bridgeTokenBox.Text))
-                updated.ProtectedBridgeToken = SecretStore.Protect(_bridgeTokenBox.Text.Trim());
+            if (_tokenRegenerated && !string.IsNullOrWhiteSpace(BridgeTokenText()))
+                updated.ProtectedBridgeToken = SecretStore.Protect(BridgeTokenText().Trim());
             LanguageChanged = !string.Equals(oldLanguage, updated.Language, StringComparison.OrdinalIgnoreCase);
             BridgeChanged = oldBridgeEnabled != updated.BrowserBridgeEnabled ||
                             oldBridgePort != updated.BrowserBridgePort || _tokenRegenerated;

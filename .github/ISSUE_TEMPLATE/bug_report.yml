@@ -1,0 +1,56 @@
+name: Bug report / بلاغ عطل
+description: Report a reproducible problem. Never attach secrets, cookies, session files, or the pairing key.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach or paste:** `state.json`, cookies, Telegram session
+        files, your pairing (link) key, `api_id`/`api_hash`, login codes,
+        or signed download URLs. Redact them from any log first.
+        **لا ترفق أبدًا** ملفات الجلسة أو الكوكيز أو مفتاح الربط أو بيانات Telegram.
+  - type: input
+    id: version
+    attributes:
+      label: Program version (see VERSION / About)
+      placeholder: "2.51.7"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Windows app
+        - Chrome / Brave / Edge extension
+        - Firefox extension
+        - Telegram download
+        - Installer / uninstaller
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (exact item you clicked, in order)
+      description: For a wrong/incomplete download, name the exact post/story/file and what was delivered instead.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result (exact error text, redacted)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows and browser versions
+      placeholder: "Windows 11 23H2, Chrome 1xx / Firefox 1xx"

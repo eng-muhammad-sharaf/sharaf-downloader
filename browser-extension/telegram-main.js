@@ -8,8 +8,8 @@
 // content script chunk by chunk (ack flow control), so no browser
 // save dialog is ever involved.
 (function () {
-  if (window.__sharafTelegramMainV14) return;
-  window.__sharafTelegramMainV14 = true;
+  if (window.__sharafTelegramMainV16) return;
+  window.__sharafTelegramMainV16 = true;
 
   // Facebook Stories exact identity: the viewer streams MSE/DASH and
   // the element src is empty; the card's own playable_url arrives in
@@ -146,11 +146,157 @@
     parts.forEach(function (c) { out.set(new Uint8Array(c), off); off += c.byteLength; });
     return out;
   }
+
+  // WhatsApp document capture: WA decrypts a document only when its
+  // download control is clicked, then saves a blob: anchor. Record
+  // blob URLs (metadata only here) and, ONLY while a capture is
+  // armed by our mark, intercept that one anchor download so the
+  // exact file goes to the app instead of a duplicate browser save.
+  var waBlobs = [];
+  var waArm = null; // {id, until}
+  var waVoiceArm = null; // {id, until} voice-note capture
+  function waVoiceReport(url, type, size) {
+    if (!waVoiceArm || Date.now() >= waVoiceArm.until) return false;
+    if (!/^(blob:|https?:)/.test(String(url || ""))) return false;
+    var id = waVoiceArm.id; waVoiceArm = null;
+    window.postMessage({ __sharafWaVoice: "blob", id: id,
+      url: String(url), type: type || "", size: size || 0 }, "*");
+    return true;
+  }
+  if (/(^|\.)whatsapp\.com$/.test(location.hostname) &&
+      window.HTMLMediaElement && !window.__sharafWaVoiceHook) {
+    window.__sharafWaVoiceHook = true;
+    // WhatsApp Web voice notes are NOT in the DOM: decryption runs
+    // in a worker and playback uses a detached new Audio(), so the
+    // old code waited forever for an <audio> inside the message
+    // block (mark shown, nothing downloaded, sent or received).
+    // The choke point is HTMLMediaElement.play(): while our mark
+    // has armed a capture, read that exact element's source, mute
+    // and pause it, and hand the blob to the content script.
+    var origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      var el = this;
+      var armed = waVoiceArm && Date.now() < waVoiceArm.until &&
+        el.tagName === "AUDIO";
+      if (!armed) return origPlay.apply(el, arguments);
+      var wasMuted = el.muted;
+      try { el.muted = true; } catch (e) {}
+      var result;
+      try { result = origPlay.apply(el, arguments); }
+      catch (e) { result = Promise.reject(e); }
+      var tries = 0;
+      (function capture() {
+        var src = el.currentSrc || el.src || "";
+        if (/^(blob:|https?:)/.test(src || "")) {
+          waVoiceReport(src, "", 0);
+          try { el.pause(); el.currentTime = 0; } catch (e) {}
+          try { el.muted = wasMuted; } catch (e) {}
+          return;
+        }
+        if (++tries < 40 && waVoiceArm) {
+          setTimeout(capture, 250); return;
+        }
+        try { el.pause(); } catch (e) {}
+        try { el.muted = wasMuted; } catch (e) {}
+      })();
+      return result;
+    };
+  }
+  if (/(^|\.)whatsapp\.com$/.test(location.hostname) &&
+      !window.__sharafWaBlobHook) {
+    window.__sharafWaBlobHook = true;
+    var origCreate = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = function (obj) {
+      var url = origCreate(obj);
+      try {
+        waBlobs.push({ url: url, type: (obj && obj.type) || "",
+          size: (obj && obj.size) || 0, at: Date.now() });
+        if (waVoiceArm && /^audio\//i.test((obj && obj.type) || ""))
+          waVoiceReport(url, obj.type || "", obj.size || 0);
+        if (waBlobs.length > 60) waBlobs.shift();
+        if (waArm && Date.now() < waArm.until)
+          window.postMessage({ __sharafWa: "blob", id: waArm.id,
+            url: url, type: (obj && obj.type) || "",
+            size: (obj && obj.size) || 0, name: "" }, "*");
+      } catch (e) {}
+      return url;
+    };
+    // WhatsApp may save via a detached anchor's .click() — that
+    // synthetic click can bypass document listeners in some builds.
+    var origAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      try {
+        if (waArm && Date.now() < waArm.until &&
+            /^blob:/.test(this.href || "")) {
+          var id2 = waArm.id; waArm = null;
+          window.postMessage({ __sharafWa: "blob", id: id2,
+            url: this.href, type: "", size: 0,
+            name: this.getAttribute("download") || "" }, "*");
+          return; // app downloads it; browser never starts
+        }
+      } catch (e) {}
+      return origAnchorClick.apply(this, arguments);
+    };
+    var origOpen = window.open;
+    window.open = function (url) {
+      try {
+        if (waArm && Date.now() < waArm.until &&
+            /^blob:/.test(String(url || ""))) {
+          var id3 = waArm.id; waArm = null;
+          window.postMessage({ __sharafWa: "blob", id: id3,
+            url: String(url), type: "", size: 0, name: "" }, "*");
+          return null;
+        }
+      } catch (e) {}
+      return origOpen.apply(window, arguments);
+    };
+    // WhatsApp may dispatchEvent a synthetic click on a detached
+    // anchor: neither .click() override nor document listeners see
+    // it. Intercept that dispatch while armed.
+    var origDispatch = EventTarget.prototype.dispatchEvent;
+    EventTarget.prototype.dispatchEvent = function (ev) {
+      try {
+        if (waArm && Date.now() < waArm.until && ev &&
+            ev.type === "click" && this instanceof HTMLAnchorElement &&
+            /^blob:/.test(this.href || "")) {
+          var id4 = waArm.id; waArm = null;
+          window.postMessage({ __sharafWa: "blob", id: id4,
+            url: this.href, type: "", size: 0,
+            name: this.getAttribute("download") || "" }, "*");
+          return true;
+        }
+      } catch (e) {}
+      return origDispatch.apply(this, arguments);
+    };
+    document.addEventListener("click", function (e) {
+      try {
+        if (!waArm || Date.now() >= waArm.until) return;
+        var a = e.target && e.target.closest &&
+          e.target.closest("a[href^='blob:']");
+        if (!a) return;
+        e.preventDefault(); e.stopPropagation();
+        var id = waArm.id; waArm = null;
+        window.postMessage({ __sharafWa: "blob", id: id,
+          url: a.href, type: "", size: 0,
+          name: a.getAttribute("download") || "" }, "*");
+      } catch (err) {}
+    }, true);
+  }
   var ackWaiters = {};
   window.addEventListener("message", async function (e) {
     if (e.source !== window) return;
     var d = e.data;
     if (!d || typeof d !== "object") return;
+    if (d.__sharafWa === "arm" && d.id) {
+      waArm = { id: d.id, until: Date.now() + 20000 };
+      window.postMessage({ __sharafWa: "armed", id: d.id }, "*");
+      return;
+    }
+    if (d.__sharafWaVoice === "arm" && d.id) {
+      waVoiceArm = { id: d.id, until: Date.now() + 25000 };
+      window.postMessage({ __sharafWaVoice: "armed", id: d.id }, "*");
+      return;
+    }
     if (d.__sharafTg === "stream-ack" && d.id) {
       var w = ackWaiters[d.id];
       if (w) { delete ackWaiters[d.id]; w(); }
@@ -246,7 +392,7 @@
           }
           async function sendBytes(bytes, type) {
             window.postMessage({ __sharafTg: "stream-meta", id: rid,
-              version: 14, ok: true, status: 200, type: type,
+              version: 16, ok: true, status: 200, type: type,
               total: bytes.byteLength }, "*");
             for (var off = 0; off < bytes.byteLength; off += 524288) {
               var part = bytes.buffer.slice(
@@ -255,11 +401,11 @@
               var ack = new Promise(function (res) {
                 ackWaiters[rid] = res; setTimeout(res, 180000); });
               window.postMessage({ __sharafTg: "stream-chunk", id: rid,
-                version: 14, index: 0, buf: part }, "*", [part]);
+                version: 16, index: 0, buf: part }, "*", [part]);
               await ack;
             }
             window.postMessage({ __sharafTg: "stream-end", id: rid,
-              version: 14, totalBytes: bytes.byteLength }, "*");
+              version: 16, totalBytes: bytes.byteLength }, "*");
           }
           async function playThrough(noSeek, mseMode) {
             // Drive the exact element 0 -> end so every MSE segment
@@ -370,7 +516,7 @@
                      audioBitsPerSecond: 192000 } : undefined);
           var sent = 0, chain = Promise.resolve(), cacheChunks = [];
           window.postMessage({ __sharafTg: "stream-meta", id: rid,
-            version: 14, ok: true, status: 200,
+            version: 16, ok: true, status: 200,
             type: mime || "video/webm", total: 0 }, "*");
           rec.ondataavailable = function (ev) {
             if (!ev.data || !ev.data.size) return;
@@ -381,7 +527,7 @@
               var ack = new Promise(function (res) {
                 ackWaiters[rid] = res; setTimeout(res, 180000); });
               window.postMessage({ __sharafTg: "stream-chunk", id: rid,
-                version: 14, index: 0, buf: buf }, "*", [buf]);
+                version: 16, index: 0, buf: buf }, "*", [buf]);
               await ack;
             });
           };
@@ -402,17 +548,17 @@
           fbRecordCache = { cardId: rCard, chunks: cacheChunks, bytes: sent };
           dbg("record-stopped sent=" + sent);
           window.postMessage({ __sharafTg: "stream-end", id: rid,
-            version: 14, totalBytes: sent }, "*");
+            version: 16, totalBytes: sent }, "*");
         } catch (err) {
           window.postMessage({ __sharafTg: "stream-meta", id: rid,
-            version: 14, ok: false, status: 0,
+            version: 16, ok: false, status: 0,
             error: String((err && err.message) || err) }, "*");
         }
       });
       return;
     }
     if (d.__sharafTg === "ping") {
-      window.postMessage({ __sharafTg: "pong", id: d.id, version: 14,
+      window.postMessage({ __sharafTg: "pong", id: d.id, version: 16,
         controller: !!(navigator.serviceWorker && navigator.serviceWorker.controller) }, "*");
       return;
     }
@@ -435,41 +581,70 @@
             new Promise(function (res) { setTimeout(res, 10000); })
           ]);
         }
-        var r = await fetch(u.href, { credentials: "include" });
-        var meta = { __sharafTg: "stream-meta", id: id, version: 14,
-          ok: r.ok, status: r.status,
-          type: r.headers.get("content-type") || "",
-          total: parseInt(r.headers.get("content-length") || "0", 10) || 0,
-          controller: !!(navigator.serviceWorker && navigator.serviceWorker.controller) };
-        window.postMessage(meta, "*");
-        if (!r.ok || !r.body) return;
-        var reader = r.body.getReader();
-        var index = 0, sent = 0;
-        for (;;) {
-          var part = await reader.read();
-          if (part.done) break;
-          var buf = part.value.buffer.slice(
-            part.value.byteOffset, part.value.byteOffset + part.value.byteLength);
-          sent += buf.byteLength;
-          var ack = new Promise(function (res) {
-            ackWaiters[id] = res;
-            setTimeout(res, 180000);
-          });
-          window.postMessage({ __sharafTg: "stream-chunk", id: id,
-            version: 14, index: index++, buf: buf }, "*", [buf]);
-          await ack;
+        // WhatsApp /stream/ answers a plain fetch with ONE 206
+        // range (observed: exactly 1,572,864 bytes for a longer
+        // status video), so a single read silently truncated the
+        // file while looking complete. Follow Content-Range with
+        // sequential range fetches until the real total arrives.
+        var index = 0, sent = 0, realTotal = 0, metaSent = false;
+        var nextStart = 0;
+        for (var round = 0; round < 4096; round++) {
+          var headers = nextStart > 0
+            ? { Range: "bytes=" + nextStart + "-" } : undefined;
+          var r = await fetch(u.href,
+            { credentials: "include", headers: headers });
+          var cr = (r.headers.get("content-range") || "")
+            .match(/bytes\s+(\d+)-(\d+)\/(\d+|\*)/i);
+          var clen = parseInt(r.headers.get("content-length") || "0", 10) || 0;
+          if (cr && cr[3] !== "*") realTotal = parseInt(cr[3], 10) || 0;
+          else if (!realTotal && r.status === 200) realTotal = clen;
+          if (!metaSent) {
+            metaSent = true;
+            window.postMessage({ __sharafTg: "stream-meta", id: id,
+              version: 16, ok: r.ok || r.status === 206,
+              status: r.status,
+              type: r.headers.get("content-type") || "",
+              total: realTotal,
+              controller: !!(navigator.serviceWorker &&
+                navigator.serviceWorker.controller) }, "*");
+          }
+          if ((!r.ok && r.status !== 206) || !r.body) {
+            if (round === 0) return;
+            throw new Error("http_" + r.status + "_at_" + sent);
+          }
+          var reader = r.body.getReader();
+          for (;;) {
+            var part = await reader.read();
+            if (part.done) break;
+            var buf = part.value.buffer.slice(
+              part.value.byteOffset,
+              part.value.byteOffset + part.value.byteLength);
+            sent += buf.byteLength;
+            var ack = new Promise(function (res) {
+              ackWaiters[id] = res;
+              setTimeout(res, 180000);
+            });
+            window.postMessage({ __sharafTg: "stream-chunk", id: id,
+              version: 16, index: index++, buf: buf }, "*", [buf]);
+            await ack;
+          }
+          if (!realTotal || sent >= realTotal) break;
+          if (sent <= nextStart) throw new Error("stream_stalled_at_" + sent);
+          nextStart = sent;
         }
+        if (realTotal && sent < realTotal)
+          throw new Error("stream_incomplete_" + sent + "_of_" + realTotal);
         window.postMessage({ __sharafTg: "stream-end", id: id,
-          version: 14, totalBytes: sent }, "*");
+          version: 16, totalBytes: sent }, "*");
       } catch (err) {
-        window.postMessage({ __sharafTg: "stream-meta", id: id, version: 14,
+        window.postMessage({ __sharafTg: "stream-meta", id: id, version: 16,
           ok: false, status: 0,
           error: String((err && err.message) || err) }, "*");
       }
       return;
     }
     if (d.__sharafTg !== "fetch-range" || !d.id || !d.url) return;
-    var reply = { __sharafTg: "range-result", id: d.id, version: 14 };
+    var reply = { __sharafTg: "range-result", id: d.id, version: 16 };
     try {
       var u2 = new URL(d.url, location.href);
       var isBlob = u2.protocol === "blob:";

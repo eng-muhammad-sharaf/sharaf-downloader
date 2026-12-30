@@ -340,7 +340,7 @@ namespace SharafDownloader
                             server.WaitForConnection();
                             using (StreamReader reader = new StreamReader(server, Encoding.UTF8))
                             {
-                                string message = reader.ReadLine();
+                                string message = ReadBoundedLine(reader, 65536);
                                 if (!string.IsNullOrWhiteSpace(message))
                                     OnSecondInstanceMessage(message.Trim());
                             }
@@ -355,6 +355,23 @@ namespace SharafDownloader
             thread.IsBackground = true;
             thread.Name = "SharafDownloader.SingleInstancePipe";
             thread.Start();
+        }
+
+        // Read one pipe line with a hard length cap: a local process
+        // must not be able to grow this buffer without bound by
+        // never sending a newline. Overlong lines are discarded.
+        private static string ReadBoundedLine(StreamReader reader, int maxChars)
+        {
+            StringBuilder sb = new StringBuilder();
+            int c;
+            while ((c = reader.Read()) >= 0)
+            {
+                if (c == '\n') break;
+                if (c == '\r') continue;
+                sb.Append((char)c);
+                if (sb.Length > maxChars) return null;
+            }
+            return sb.Length > 0 ? sb.ToString() : null;
         }
 
         private static void OnSecondInstanceMessage(string message)

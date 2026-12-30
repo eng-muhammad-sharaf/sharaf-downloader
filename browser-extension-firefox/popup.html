@@ -7,41 +7,79 @@
 </head>
 <body>
   <header>
-    <img src="icons/icon48.png" alt="" width="32" height="32">
-    <div>
+    <img src="icons/icon48.png" alt="" width="34" height="34">
+    <div class="head-main">
       <h1>Sharaf Downloader</h1>
       <p id="status" class="status">…</p>
     </div>
+    <label class="switch-wrap">
+      <span id="linkSwitchLabel"></span>
+      <input id="linkSwitch" type="checkbox" role="switch">
+      <span class="switch" aria-hidden="true"></span>
+    </label>
     <button id="langBtn" type="button" title="Language / اللغة">EN</button>
   </header>
 
-  <section>
+  <p id="recovery" class="recovery" hidden>
+    <span id="recoveryText"></span>
+    <button id="recoveryBtn" type="button"></button>
+    <button id="recoveryDismiss" type="button" aria-label="Dismiss">×</button>
+  </p>
+
+  <section class="media">
+    <div class="toolbar">
+      <input id="searchInput" type="search" autocomplete="off">
+      <select id="kindFilter">
+        <option value="all"></option>
+        <option value="video"></option>
+        <option value="audio"></option>
+        <option value="image"></option>
+        <option value="file"></option>
+      </select>
+    </div>
+    <p id="listResult" class="hint" role="status"></p>
+    <div id="mediaList" class="media-list"></div>
+    <p id="emptyLabel" class="empty" hidden></p>
+    <div class="toolbar actions">
+      <button id="collectBtn" type="button"></button>
+      <button id="clearBtn" type="button"></button>
+      <span id="countLabel" class="count"></span>
+    </div>
+    <label class="check inline preview-row">
+      <input id="previewCheck" type="checkbox">
+      <span id="previewLabel"></span>
+    </label>
+  </section>
+
+  <section class="manual">
     <label id="urlLabel" for="urlInput"></label>
     <div class="row">
       <input id="urlInput" type="url" dir="ltr" placeholder="https://…">
       <button id="addBtn" type="button" class="primary"></button>
     </div>
-    <p id="addResult" class="hint"></p>
+    <p id="addResult" class="hint" role="status"></p>
   </section>
 
-  <section>
-    <label class="check">
-      <input id="captureCheck" type="checkbox">
-      <span id="captureLabel"></span>
-    </label>
-  </section>
-
-  <section class="settings">
-    <h2 id="settingsTitle"></h2>
+  <details class="settings" id="settingsBox">
+    <summary id="settingsTitle"></summary>
     <label id="tokenLabel" for="tokenInput"></label>
-    <input id="tokenInput" type="text" dir="ltr" autocomplete="off" spellcheck="false">
+    <div class="row">
+      <input id="tokenInput" type="password" dir="ltr" autocomplete="off"
+             spellcheck="false">
+      <button id="showTokenBtn" type="button" aria-pressed="false"></button>
+    </div>
     <label id="portLabel" for="portInput"></label>
     <input id="portInput" type="number" dir="ltr" min="1" max="65535">
+    <label id="exceptionsLabel" for="exceptionsInput"></label>
+    <textarea id="exceptionsInput" dir="ltr" rows="3"
+              placeholder="example.com&#10;bank.example.com"></textarea>
+    <p id="exceptionsHint" class="hint"></p>
     <button id="saveBtn" type="button" class="primary"></button>
-    <p id="saveResult" class="hint"></p>
+    <p id="saveResult" class="hint" role="status"></p>
     <p id="helpText" class="hint"></p>
-  </section>
+  </details>
 
+  <script src="media-utils.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

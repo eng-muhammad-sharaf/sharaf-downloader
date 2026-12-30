@@ -17,3 +17,8 @@ obj/
 program/tools/ffmpeg.exe
 program/tools/ffprobe.exe
 program/tools/streamlink/ffmpeg/ffmpeg.exe
+# Local build outputs (build.bat / CI artifact, not source)
+/SharafDownloader.exe
+/SharafDownloader.exe.sha256
+/build-log.txt
+installer/SharafDownloader-Setup-*.exe

@@ -1,7 +1,15 @@
 // Sharaf Downloader extension — background service worker (Manifest V3)
 // Talks ONLY to the desktop app on 127.0.0.1 with a secret link key.
+// Identical file in Chrome/Brave and Firefox: browser-only APIs are
+// feature-guarded, and the shared pure helpers load first (Firefox
+// background.scripts; Chrome importScripts below).
+try {
+  if (typeof SharafMediaUtils === "undefined" &&
+      typeof importScripts === "function") importScripts("media-utils.js");
+} catch (e) {}
 
-const DEFAULTS = { port: 47832, token: "", captureDownloads: true, lang: "ar" };
+const DEFAULTS = { port: 47832, token: "", captureDownloads: true, lang: "ar",
+                   captureExceptions: [], previewMedia: false };
 
 async function getSettings() {
   const s = await chrome.storage.local.get(DEFAULTS);
@@ -123,10 +131,7 @@ function fileNameFromUrl(url) {
   } catch (e) { return ""; }
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await chrome.storage.local.set({ captureDownloads: true });
-  const s = await getSettings();
-  const lang = s.lang;
+function createMenus(lang) {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "sharaf-link",
@@ -149,6 +154,18 @@ chrome.runtime.onInstalled.addListener(async () => {
       contexts: ["selection"]
     });
   });
+}
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+  // Default capture ON only on first install. An update/reload must
+  // never overwrite the user's own choice.
+  if (details && details.reason === "install") {
+    const stored = await chrome.storage.local.get("captureDownloads");
+    if (stored.captureDownloads === undefined)
+      await chrome.storage.local.set({ captureDownloads: true });
+  }
+  const s = await getSettings();
+  createMenus(s.lang);
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -170,17 +187,59 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 // storage first let Brave show its "where to save" dialog before the
 // cancel arrived, so both Brave and the app downloaded the file.
 // Cache the toggle in memory (kept fresh via storage.onChanged).
-let captureEnabled = true;
-getSettings().then((s) => { captureEnabled = !!s.captureDownloads; }).catch(() => {});
+// Start OFF until settings load: after a service-worker restart the
+// old default-true captured downloads for users who had turned
+// capture off. A download in that first instant simply stays in the
+// browser (never lost), which is the safe side.
+let captureEnabled = false;
+let captureExceptions = [];
+getSettings().then((s) => {
+  captureEnabled = !!s.captureDownloads;
+  captureExceptions = Array.isArray(s.captureExceptions) ? s.captureExceptions : [];
+}).catch(() => {});
 try {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.captureDownloads)
+    if (area !== "local") return;
+    if (changes.captureDownloads)
       captureEnabled = !!changes.captureDownloads.newValue;
+    if (changes.captureExceptions)
+      captureExceptions = Array.isArray(changes.captureExceptions.newValue)
+        ? changes.captureExceptions.newValue : [];
+    if (changes.lang && changes.lang.newValue)
+      createMenus(changes.lang.newValue === "en" ? "en" : "ar");
   });
 } catch (e) {}
 const capturing = new Set();
+// WhatsApp document guard: tabId -> {fileName, until, ids:Set}.
+// The browser blob download is paused while the page uploads the
+// exact file to the app; cancelled+erased only after the app
+// confirms, resumed on failure so the file is never lost.
+const waFileArms = new Map();
+function waGuardDownload(item) {
+  const now = Date.now();
+  for (const [tabId, arm] of waFileArms) {
+    if (now > arm.until) { waFileArms.delete(tabId); continue; }
+    const U = (typeof SharafMediaUtils !== "undefined")
+      ? SharafMediaUtils : null;
+    const match = U && U.waGuardMatch
+      ? U.waGuardMatch(item, arm, now)
+      : /^blob:/i.test(item.finalUrl || item.url || "");
+    if (!match) continue;
+    if (!arm.ids.has(item.id)) {
+      arm.ids.add(item.id);
+      // Cancel immediately, never pause: a small PDF blob finishes
+      // before pause() lands, which is how the browser kept the
+      // file. The entry stays until the app confirms; on failure
+      // the page re-clicks unarmed so the browser saves it then.
+      try { chrome.downloads.cancel(item.id).catch(() => {}); } catch (e) {}
+    }
+    return true;
+  }
+  return false;
+}
 const fallbackUrls = new Map();
 function captureDownload(item) {
+  if (waGuardDownload(item)) return true;
   if (!captureEnabled) return false;
   // GitHub release/archive: send the original link, not the redirected
   // signed asset URL (no extension in its path, expires) — the app
@@ -192,6 +251,16 @@ function captureDownload(item) {
   if (/^https:\/\/web\.telegram\.org\/[ak]\/(download|progressive)\//i.test(url || ""))
     return false;
   if (!url || !/^https?:\/\//i.test(url)) return false;
+  // Per-site exceptions (popup settings): these hosts always download
+  // in the browser. Checked against the file host and the page host.
+  try {
+    const hosts = [new URL(url).hostname];
+    if (item.referrer) hosts.push(new URL(item.referrer).hostname);
+    const match = (typeof SharafMediaUtils !== "undefined" &&
+                   SharafMediaUtils.hostMatchesException) ||
+      ((h, list) => (list || []).some((e) => h === e || h.endsWith("." + e)));
+    if (hosts.some((h) => match(h, captureExceptions))) return false;
+  } catch (e) {}
   // Ignore old downloads the browser restores/replays; fresh clicks only.
   const started = item.startTime ? Date.parse(item.startTime) : Date.now();
   if (Date.now() - started > 15000) return false;
@@ -200,25 +269,50 @@ function captureDownload(item) {
   if (capturing.has(item.id)) return true;
   capturing.add(item.id);
   const fileName = item.filename ? item.filename.split(/[\\/]/).pop() : fileNameFromUrl(url);
-  // Cancel + erase immediately, before any save-as dialog can appear.
+  // Cancel immediately so no save-as dialog can appear (waiting for
+  // the app first let Brave prompt AND download). But do NOT erase
+  // yet: the cancelled entry stays until the app confirms it accepted
+  // the download. On failure the download is handed back to the
+  // browser with its file name; if even that fails, it is stored as
+  // a recovery item the popup offers to re-download — never silently
+  // lost. (An undo toast was not added: there is no notifications
+  // permission, and notifications are suppressed by user request.)
   try { chrome.downloads.cancel(item.id).catch(() => {}); } catch (e) {}
-  try { chrome.downloads.erase({ id: item.id }).catch(() => {}); } catch (e) {}
   handleSend(url, fileName, item.referrer || "").then(async (r) => {
-    if (!r.ok) {
-      // Give the download back to the browser so nothing is lost.
+    if (r.ok) {
+      try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
+    } else {
       fallbackUrls.set(url, Date.now());
-      try { await chrome.downloads.download({ url: url }); } catch (e) {}
+      try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
+      try {
+        await chrome.downloads.download({
+          url: url, filename: fileName || undefined,
+          saveAs: false, conflictAction: "uniquify"
+        });
+      } catch (e) {
+        try {
+          await chrome.storage.local.set({ captureRecovery: {
+            url: url, fileName: fileName || "", at: Date.now(),
+            error: r.error || "send_failed" } });
+        } catch (e2) {}
+      }
     }
     capturing.delete(item.id);
   });
   return true;
 }
 // Earliest interception point: fires before the save dialog.
-chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  if (!captureDownload(item)) suggest();
-  // When captured, the download is already cancelled; never suggest,
-  // so Brave has nothing to prompt for.
-});
+// Firefox has NO downloads.onDeterminingFilename (Mozilla bug 1245652);
+// touching it throws and kills every listener registered below, which
+// broke all Firefox downloads. Guard it: Firefox captures via
+// onCreated below instead.
+if (chrome.downloads.onDeterminingFilename) {
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    if (!captureDownload(item)) suggest();
+    // When captured, the download is already cancelled; never suggest,
+    // so Brave has nothing to prompt for.
+  });
+}
 // Backup for downloads that skip filename determination.
 chrome.downloads.onCreated.addListener((item) => { captureDownload(item); });
 
@@ -248,7 +342,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // Messages from the popup.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.type === "sharaf-add" && msg.url) {
-    handleSend(msg.url, fileNameFromUrl(msg.url), msg.referer || "")
+    handleSend(msg.url, msg.fileName || fileNameFromUrl(msg.url),
+               msg.referer || "", msg.mediaType || "", msg.quality || "",
+               msg.pageUrl || "", msg.srcUrl || "")
       .then(sendResponse);
     return true;
   }
@@ -356,7 +452,7 @@ async function reinjectTab(tabId, tabUrl) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tabId, allFrames: true },
-      files: ["content-v55.mjs"]
+      files: ["media-utils.js", "content.js"]
     });
   } catch (e) { /* restricted page (brave://, web store, PDF...) */ }
   try {
@@ -366,7 +462,7 @@ async function reinjectTab(tabId, tabUrl) {
       await chrome.scripting.executeScript({
         target: { tabId: tabId },
         world: "MAIN",
-        files: ["telegram-main-v10.mjs"]
+        files: ["telegram-main.js"]
       });
     }
   } catch (e) {}
@@ -402,7 +498,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.scripting.executeScript({
       target: { tabId: sender.tab.id },
       world: "MAIN",
-      files: ["telegram-main-v10.mjs"]
+      files: ["telegram-main.js"]
     }).then(() => sendResponse({ ok: true }))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
@@ -596,3 +692,321 @@ async function pollTelegramJobs() {
 }
 try { setInterval(pollTelegramJobs, 2000); } catch (e) {}
 pollTelegramJobs();
+
+// ---- Discovered-media state per tab (XDM-like popup list) ----
+// Content scripts report what is on the page (video/audio/img/media
+// links); this only stores and counts it. It never touches the «ش»
+// mark path: element downloads are forwarded back to the content
+// script, which calls the exact same send functions as the mark.
+const mediaByTab = new Map(); // tabId -> Map(frameId -> items[])
+const mediaClearedAt = new Map(); // tabId -> timestamp of "clear list"
+const networkByTab = new Map(); // tabId -> Map(key -> item) webRequest
+const tabPageUrl = new Map(); // tabId -> last known page URL
+
+function groupedTabMedia(tabId) {
+  const frames = mediaByTab.get(tabId);
+  let dom = [];
+  if (frames) frames.forEach((items) => { dom = dom.concat(items || []); });
+  const net = [];
+  const netMap = networkByTab.get(tabId);
+  if (netMap) netMap.forEach((item) => net.push(item));
+  // One main DOM video on the page: network tracks of that page are
+  // its formats (YouTube/Instagram MSE), not extra neighbour items.
+  const domVideos = dom.filter((it) => it.kind === "video" && it.elementId);
+  const netVideos = net.filter((it) => it.kind === "video");
+  let rest = net;
+  if (domVideos.length === 1 && netVideos.length) {
+    // Clone before enriching: groupedTabMedia runs on every popup
+    // open/badge update and must not accumulate formats on the
+    // stored item.
+    const main = Object.assign({}, domVideos[0],
+      { formats: (domVideos[0].formats || []).slice() });
+    dom[dom.indexOf(domVideos[0])] = main;
+    main.formats = (main.formats || []).concat(netVideos.map((nv) => ({
+      url: nv.sendUrl, label: nv.quality ? nv.quality + "p"
+        : (nv.container || "MP4").toUpperCase(),
+      quality: nv.quality || "", codec: nv.codec || "",
+      container: nv.container || "", size: nv.size || 0 })));
+    const richest = netVideos.slice().sort((a, b) =>
+      (b.size || 0) - (a.size || 0))[0];
+    if (!main.size && richest.size) main.size = richest.size;
+    if (!main.codec && richest.codec) main.codec = richest.codec;
+    if (!main.duration && richest.duration)
+      main.duration = richest.duration;
+    if (!main.quality && richest.quality)
+      main.quality = richest.quality + "p";
+    if (!main.thumb) {
+      const nvThumb = netVideos.find((nv) => nv.thumb);
+      if (nvThumb) main.thumb = nvThumb.thumb;
+    }
+    rest = net.filter((it) => it.kind !== "video");
+  }
+  const all = dom.concat(rest);
+  if (typeof SharafMediaUtils !== "undefined" &&
+      SharafMediaUtils.groupMediaItems)
+    return SharafMediaUtils.groupMediaItems(all);
+  return all;
+}
+
+// ---- Network discovery (XDM-style): observe media responses ----
+// Read-only observation (webRequest, no blocking): catches MSE/blob
+// players whose files never appear as DOM src (Instagram/Facebook/
+// YouTube tracks, CSS backgrounds, lazy media). Items download via
+// the same bridge send as every other route; the app does the work.
+function headerValue(headers, name) {
+  for (const h of headers || [])
+    if (h.name && h.name.toLowerCase() === name) return h.value || "";
+  return "";
+}
+try {
+  if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
+    chrome.webRequest.onHeadersReceived.addListener((details) => {
+      try {
+        if (details.tabId == null || details.tabId < 0) return;
+        if (details.statusCode === 204 || details.statusCode === 304)
+          return;
+        const U = (typeof SharafMediaUtils !== "undefined")
+          ? SharafMediaUtils : null;
+        if (!U || !U.classifyNetworkMedia) return;
+        const ct = headerValue(details.responseHeaders, "content-type");
+        const info = U.classifyNetworkMedia(details.url, ct,
+                                            details.type);
+        if (!info) return;
+        let size = info.size || 0;
+        const range = headerValue(details.responseHeaders,
+                                  "content-range");
+        const cr = U.parseContentRange ? U.parseContentRange(range)
+                                       : null;
+        if (cr && cr.total) size = cr.total;
+        else if (!size && details.statusCode !== 206) {
+          const len = parseInt(headerValue(details.responseHeaders,
+            "content-length") || "0", 10);
+          if (len > 0) size = len;
+        }
+        if (info.kind === "image" && size && size < 8192) return;
+        const pageUrl = tabPageUrl.get(details.tabId) || "";
+        const name = U.networkItemName(info.url, info.kind,
+                                       info.container);
+        const item = {
+          kind: info.kind, sendUrl: info.url, srcUrl: info.url,
+          pageUrl: pageUrl, name: name, fileName: name,
+          thumb: info.kind === "image" ? info.url
+            : (info.kind === "video" && U.youtubeThumb
+               ? U.youtubeThumb(pageUrl) : ""),
+          previewUrl: info.kind === "video" &&
+            /^(mp4|webm|m4v)$/.test(info.container) ? info.url : "",
+          quality: info.quality ? info.quality + "p" : "",
+          width: 0, height: info.quality ? +info.quality : 0,
+          codec: info.codec || "", container: info.container || "",
+          duration: info.duration || 0, size: size, network: true,
+          formats: [{ url: info.url,
+            label: info.quality ? info.quality + "p"
+              : (info.container || "").toUpperCase(),
+            quality: info.quality || "", codec: info.codec || "",
+            container: info.container || "", size: size }]
+        };
+        let map = networkByTab.get(details.tabId);
+        if (!map) { map = new Map(); networkByTab.set(details.tabId, map); }
+        const key = info.kind + "|" + U.normalizeUrlKey(info.url);
+        const prev = map.get(key);
+        if (prev) {
+          if (size > (prev.size || 0)) prev.size = size;
+          if (!prev.codec && item.codec) prev.codec = item.codec;
+          if (!prev.quality && item.quality) prev.quality = item.quality;
+          if (!prev.pageUrl && pageUrl) prev.pageUrl = pageUrl;
+        } else {
+          if (map.size >= 300) return;
+          map.set(key, item);
+        }
+        updateBadge(details.tabId);
+      } catch (e) {}
+    }, { urls: ["<all_urls>"],
+         types: ["media", "image", "xmlhttprequest", "other"] },
+       ["responseHeaders"]);
+  }
+} catch (e) {}
+
+async function updateBadge(tabId) {
+  try {
+    const count = groupedTabMedia(tabId).length;
+    await chrome.action.setBadgeText({
+      tabId: tabId, text: count ? String(Math.min(count, 999)) : "" });
+    try {
+      await chrome.action.setBadgeBackgroundColor(
+        { tabId: tabId, color: "#0A1A33" });
+    } catch (e) {}
+    try {
+      if (chrome.action.setBadgeTextColor)
+        await chrome.action.setBadgeTextColor(
+          { tabId: tabId, color: "#E3C565" });
+    } catch (e) {}
+  } catch (e) {}
+}
+
+try {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    mediaByTab.delete(tabId);
+    mediaClearedAt.delete(tabId);
+    networkByTab.delete(tabId);
+    tabPageUrl.delete(tabId);
+  });
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.url) {
+      mediaByTab.delete(tabId);
+      mediaClearedAt.delete(tabId);
+      networkByTab.delete(tabId);
+      tabPageUrl.set(tabId, change.url);
+      updateBadge(tabId);
+    }
+  });
+} catch (e) {}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.type) return false;
+
+  if (msg.type === "sharaf-wa-file-arm" && sender.tab) {
+    const arm = { fileName: msg.fileName || "",
+                  until: Date.now() + 90000, ids: new Set() };
+    const msgTabId = sender.tab.id;
+    waFileArms.set(sender.tab.id, arm);
+    setTimeout(() => {
+      if (waFileArms.get(sender.tab.id) === arm) {
+        waFileArms.delete(sender.tab.id);
+        if (arm.ids.size) {
+          arm.ids.forEach((id) => {
+            try { chrome.downloads.erase({ id: id }).catch(() => {}); }
+            catch (e) {}
+          });
+          try {
+            chrome.tabs.sendMessage(msgTabId,
+              { type: "sharaf-wa-file-retry" }).catch(() => {});
+          } catch (e) {}
+        }
+      }
+    }, 90000);
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (msg.type === "sharaf-wa-file-done" && sender.tab) {
+    const arm = waFileArms.get(sender.tab.id);
+    if (arm) {
+      waFileArms.delete(sender.tab.id);
+      if (!msg.ok && arm.ids.size) {
+        // App did not accept and the browser copy was cancelled:
+        // hand the save back to WhatsApp itself, unarmed.
+        try {
+          chrome.tabs.sendMessage(sender.tab.id,
+            { type: "sharaf-wa-file-retry" }).catch(() => {});
+        } catch (e) {}
+      }
+      arm.ids.forEach(async (id) => {
+        try {
+          await chrome.downloads.cancel(id).catch(() => {});
+          await chrome.downloads.erase({ id: id }).catch(() => {});
+        } catch (e) {}
+      });
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg.type === "sharaf-media-found" && sender.tab &&
+      sender.tab.id != null) {
+    const tabId = sender.tab.id;
+    const frameId = sender.frameId || 0;
+    if (msg.pageUrl) tabPageUrl.set(tabId, msg.pageUrl);
+    else if (sender.tab.url) tabPageUrl.set(tabId, sender.tab.url);
+    // After "clear list", ignore the same page's automatic re-reports
+    // for a while; an explicit collect/scan from the popup re-enables.
+    const cleared = mediaClearedAt.get(tabId) || 0;
+    if (!msg.explicit && Date.now() - cleared < 30000) {
+      sendResponse({ ok: true, cleared: true });
+      return false;
+    }
+    if (msg.explicit) mediaClearedAt.delete(tabId);
+    let frames = mediaByTab.get(tabId);
+    if (!frames) { frames = new Map(); mediaByTab.set(tabId, frames); }
+    const items = (Array.isArray(msg.items) ? msg.items : [])
+      .slice(0, 300)
+      .map((it) => ({ ...it, frameId: frameId }));
+    frames.set(frameId, items);
+    updateBadge(tabId);
+    sendResponse({ ok: true, count: groupedTabMedia(tabId).length });
+    return false;
+  }
+
+  if (msg.type === "sharaf-media-list" && msg.tabId != null) {
+    (async () => {
+      let items = groupedTabMedia(msg.tabId);
+      if (true) { // always rescan: page media changes under the popup
+        // Ask the page to scan now (popup opened before first report,
+        // or the list was cleared), then answer with fresh state.
+        mediaClearedAt.delete(msg.tabId);
+        try {
+          await chrome.tabs.sendMessage(msg.tabId,
+            { type: "sharaf-media-scan", includeLinks: false });
+        } catch (e) {}
+        await new Promise((r) => setTimeout(r, 350));
+        items = groupedTabMedia(msg.tabId);
+      }
+      sendResponse({ ok: true, items: items });
+    })();
+    return true;
+  }
+
+  if (msg.type === "sharaf-media-collect" && msg.tabId != null) {
+    (async () => {
+      mediaClearedAt.delete(msg.tabId);
+      try {
+        await chrome.tabs.sendMessage(msg.tabId,
+          { type: "sharaf-media-scan", includeLinks: true });
+      } catch (e) {
+        sendResponse({ ok: false, error: "page_not_reachable",
+                       items: groupedTabMedia(msg.tabId) });
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 350));
+      sendResponse({ ok: true, items: groupedTabMedia(msg.tabId) });
+    })();
+    return true;
+  }
+
+  if (msg.type === "sharaf-media-clear" && msg.tabId != null) {
+    mediaByTab.delete(msg.tabId);
+    networkByTab.delete(msg.tabId);
+    mediaClearedAt.set(msg.tabId, Date.now());
+    updateBadge(msg.tabId);
+    sendResponse({ ok: true, items: [] });
+    return false;
+  }
+
+  if (msg.type === "sharaf-media-download" && msg.item) {
+    const item = msg.item;
+    const mediaType = msg.mediaType || item.kind || "";
+    const quality = msg.quality || "best";
+    if (item.elementId && msg.tabId != null) {
+      // Exact-element route: the content script re-resolves the live
+      // element and runs the same send path as the «ش» mark
+      // (Telegram/WhatsApp/Instagram/Facebook story handling included).
+      chrome.tabs.sendMessage(msg.tabId, {
+        type: "sharaf-media-download-element",
+        elementId: item.elementId, mediaType: mediaType, quality: quality
+      }, { frameId: item.frameId || 0 })
+        .then((r) => sendResponse(r || { ok: false, error: "no_reply" }))
+        .catch((e) => sendResponse(
+          { ok: false, error: "page_not_reachable" }));
+      return true;
+    }
+    // Bare link/file: same bridge send as every other route, with the
+    // exact item URL and the chosen type/quality.
+    let url = item.sendUrl || item.url || "";
+    if (item.kind === "video" && url.indexOf("#sharaf-media=") < 0)
+      url += "#sharaf-media=" + mediaType + ":" + quality;
+    handleSend(url, item.fileName || fileNameFromUrl(url),
+               item.pageUrl || "", mediaType, quality,
+               item.pageUrl || "", item.srcUrl || "")
+      .then(sendResponse);
+    return true;
+  }
+  return false;
+});

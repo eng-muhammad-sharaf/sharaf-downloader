@@ -413,10 +413,6 @@ namespace SharafDownloader
             return FreezeBrush(IsDarkMode ? "#59E3C565" : "#59A8841C");
         }
 
-        private static string Hex(SolidColorBrush b)
-        {
-            return b.Color.ToString();
-        }
 
         private static bool _fluentInstalled;
 
